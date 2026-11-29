@@ -294,10 +294,18 @@
   .carToggle .ctBtn{flex:none;border:1px solid var(--line);background:#fff;border-radius:7px;
     padding:2px 9px;font-size:11.8px;color:var(--ink3)}
   .carToggle:hover .ctBtn{border-color:var(--blue-m);color:var(--blue-d)}
-  /* 客户档案 · 方块卡片视图：先看摘要，点开才展开任务与表单 */
+  /* 客户档案 · 方块卡片视图：先看摘要，点开才展开任务与表单。
+     卡片颜色只由真实业务状态驱动，一眼分清优先级：
+     红=超期/阶段目标逾期 · 琥珀=待验收/停滞/跟进过期 · 蓝=正常推进 · 绿=全部闭环 · 灰=尚未启动 */
   .carGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(262px,1fr));gap:14px;margin-top:8px}
-  .carCard{background:#fff;border:1px solid var(--line);border-radius:14px;padding:15px 16px;
-    display:flex;flex-direction:column;min-height:178px;transition:border-color .15s,box-shadow .15s,transform .15s}
+  .carCard{position:relative;background:#fff;border:1px solid var(--line);border-left:4px solid #C3CDD7;
+    border-radius:12px;padding:15px 16px 14px;display:flex;flex-direction:column;min-height:178px;
+    transition:border-color .15s,box-shadow .15s,transform .15s}
+  .carCard.st-risk{border-left-color:var(--red);background:linear-gradient(180deg,#FDF4F2,#fff 54%)}
+  .carCard.st-warn{border-left-color:#C58A2B;background:linear-gradient(180deg,#FDF8EE,#fff 54%)}
+  .carCard.st-active{border-left-color:var(--blue-m)}
+  .carCard.st-done{border-left-color:#5C8A34;background:linear-gradient(180deg,#F5F9EF,#fff 54%)}
+  .carCard.st-idle{border-left-color:#C3CDD7;background:#FBFCFD}
   .carCard:hover{border-color:#C7DBEC;box-shadow:0 8px 20px rgba(16,24,40,.06);transform:translateY(-1px)}
   .carCard.open{grid-column:1/-1;min-height:0;border-color:#CFE0F0;box-shadow:0 10px 26px rgba(16,24,40,.07);transform:none}
   .carCard.open:hover{transform:none}
@@ -306,9 +314,23 @@
   .carCard .carToggle:hover{background:none}
   .ccName{font-size:15.4px;font-weight:700;line-height:1.5;word-break:break-word;color:var(--ink)}
   .ccSub{font-size:11.8px;color:var(--ink3);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .ccStats{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
-  .ccBar{height:6px;border-radius:4px;background:var(--grey-l);overflow:hidden;margin-top:10px}
+  .ccState{flex:none;display:inline-flex;align-items:center;gap:5px;font-size:11.4px;font-weight:700;
+    border-radius:999px;padding:3px 9px;margin-top:1px;white-space:nowrap}
+  .ccState i{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+  .ccState.risk{background:var(--red-l);color:var(--red-d)}
+  .ccState.warn{background:var(--amber-l);color:var(--amber-d)}
+  .ccState.active{background:var(--blue-l);color:var(--blue-d)}
+  .ccState.done{background:var(--green-l);color:var(--green-d)}
+  .ccState.idle{background:var(--grey-l);color:var(--grey)}
+  .ccProg{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:11px;font-size:11.4px;color:var(--ink3)}
+  .ccProg b{font-size:12.2px;color:var(--ink2)}
+  .ccBar{height:6px;border-radius:4px;background:var(--grey-l);overflow:hidden;margin-top:6px}
   .ccBar i{display:block;height:100%;border-radius:4px;background:var(--green)}
+  .ccStats{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .ccM{font-size:11.4px;border-radius:7px;padding:2px 8px;background:var(--grey-l);color:var(--grey);white-space:nowrap}
+  .ccM.risk{background:var(--red-l);color:var(--red-d);font-weight:700}
+  .ccM.warn{background:var(--amber-l);color:var(--amber-d);font-weight:700}
+  .ccM.ok{background:var(--green-l);color:var(--green-d)}
   .ccDates{display:grid;grid-template-columns:1fr 1fr;gap:5px 10px;margin-top:auto;padding-top:10px;
     font-size:11.8px;color:var(--ink3);line-height:1.7}
   .ccDates .no{color:var(--red-d);font-weight:700}
@@ -2558,24 +2580,28 @@ const canLog=y=>isStaff()||y.by===WHO;
    搜索和筛选状态放模块级，输入框是静态节点，重绘不会丢焦点。 */
 let CAR_Q="",CAR_F="all",CAR_ARCH=false,CAR_TIMER=null;
 const CUI_CAR={open:{},pClosed:{}};
-function carIssues(x){
- const acts=(x.actions||[]).filter(v=>!v.del),h=carHealth(x),out=[];
+/* 卡片主状态：只保留一个「最该先看」的结论，颜色与文案一一对应，避免每张卡都长一样。
+   优先级：超期/阶段目标逾期 > 待验收/跟进过期/停滞 > 全部闭环 > 未启动 > 正常推进 */
+function carState(x){
+ if(x.del)return {k:"idle",c:"archived",t:"已归档"};
+ const acts=(x.actions||[]).filter(v=>!v.del),h=carHealth(x);
  const today=dayKeyOf(nowT());
  const goalAt=String(x.goalAt||"").slice(0,10),nextD=String(x.nextAt||x.nextDate||"").slice(0,10);
- if(!acts.length)out.push("无任务");
- else{
-  if(h.over)out.push("超期 "+h.over);
-  if(h.review)out.push("待验收 "+h.review);
-  if(h.stale)out.push("停滞 "+h.stale);
- }
- if(!nextD)out.push("无跟进日");else if(nextD<today)out.push("跟进日已过");
- if(!goalAt)out.push("无阶段目标日");else if(goalAt<today&&h.open>0)out.push("阶段目标已过");
- return out;
+ if(h.over)return {k:"risk",c:"over",t:"超期 "+h.over+" 项"};
+ if(goalAt&&goalAt<today&&h.open>0)return {k:"risk",c:"goal",t:"阶段目标已过"};
+ if(h.review)return {k:"warn",c:"review",t:"待验收 "+h.review+" 项"};
+ if(nextD&&nextD<today)return {k:"warn",c:"next",t:"跟进已过期"};
+ if(!acts.length)return {k:"idle",c:"none",t:"待启动"};
+ if(!h.open)return {k:"done",c:"done",t:"已全部闭环"};
+ if(h.stale)return {k:"warn",c:"stale",t:"停滞 "+h.stale+" 项"};
+ return {k:"active",c:"active",t:"正常推进"};
 }
 function carMatch(x){
  const q=CAR_Q.trim().toLowerCase();
  const acts=(x.actions||[]).filter(v=>!v.del);
- if(CAR_F==="risk"&&!carIssues(x).length)return false;
+ /* 「只看预警」与卡片颜色同一口径：只留红色（超期/目标逾期）和琥珀色（待验收/停滞/跟进过期），
+    不再把「没填跟进日/阶段目标」这类资料完整度问题混进预警，避免筛出来全是看起来正常的卡 */
+ if(CAR_F==="risk"&&["risk","warn"].indexOf(carState(x).k)<0)return false;
  if(CAR_F==="open"&&!acts.some(v=>(v.st||0)!==2))return false;
  if(!q)return true;
  const hay=[x.name,x.src,x.partner,x.note,x.goal,WHO_NAME[x.who],
@@ -2606,22 +2632,32 @@ function renderCarriers(){
    const goalAt=String(x.goalAt||"").slice(0,10),nextD=String(x.nextAt||x.nextDate||"").slice(0,10);
    const goalLate=!!(goalAt&&goalAt<today&&h.open>0),nextLate=!!(nextD&&nextD<today);
    const open=!!CUI_CAR.open[x.id]||carFilterOn()||!!ed;
-   const iss=carIssues(x);
-   const pct=(h.done+h.open)?Math.round(h.done/(h.done+h.open)*100):0;
-   return `<div class="carCard ${open?"open":""}">
+   const st=carState(x),tot=h.done+h.open;
+   const pct=tot?Math.round(h.done/tot*100):0;
+   const metrics=[];
+   if(h.open)metrics.push(`<span class="ccM">未闭环 ${h.open}</span>`);
+   if(h.review&&st.c!=="review")metrics.push(`<span class="ccM warn">待验收 ${h.review}</span>`);
+   if(h.over&&st.c!=="over")metrics.push(`<span class="ccM risk">超期 ${h.over}</span>`);
+   else if(h.stale&&st.c!=="stale")metrics.push(`<span class="ccM warn">停滞 ${h.stale}</span>`);
+   if(!metrics.length){
+    if(tot&&!h.open)metrics.push(`<span class="ccM ok">任务全部闭环</span>`);
+    else if(!tot)metrics.push(`<span class="ccM">暂无任务</span>`);
+   }
+   return `<div class="carCard st-${st.k} ${open?"open":""}">
     <div class="ccTop">
       <button class="carToggle" data-ctog="${x.id}" title="${open?"收起任务与表单":"展开任务与表单"}"><span class="arw">${open?"▾":"▸"}</span><span class="ccName">${esc(x.name)}</span></button>
-      <span class="taskTags">${x.del?(isStaff()?`<button class="btn sm gh" data-cundel="${x.id}">恢复</button>`:""):`<span class="tag ${h.open?"gy":"ok"}" title="已闭环 / 全部任务">${(h.done+h.open)?`闭环 ${h.done}/${h.done+h.open}`:"未建任务"}</span>`}</span>
+      <span class="ccState ${st.k}"><i></i>${esc(st.t)}</span>
     </div>
     <div class="ccSub">${esc(x.src||"未填")}${x.partner?` · ${esc(x.partner)}`:""}</div>
-    <div class="ccStats">${iss.length?iss.slice(0,3).map(t=>`<span class="tag ${/超期|已过/.test(t)?"no":"wt"}">${esc(t)}</span>`).join(""):'<span class="tag ok">正常</span>'}</div>
-    <div class="ccBar"><i style="width:${pct}%;background:${h.over?"var(--red)":h.open?"var(--blue-m)":"var(--green)"}"></i></div>
+    <div class="ccProg"><span>闭环 <b>${h.done}/${tot||0}</b></span><span>${tot?pct+"%":"—"}</span></div>
+    <div class="ccBar"><i style="width:${pct}%;background:${h.over?"var(--red)":st.k==="warn"?"#C58A2B":st.k==="done"?"var(--green)":h.open?"var(--blue-m)":"#C3CDD7"}"></i></div>
+    <div class="ccStats">${metrics.join("")}</div>
     <div class="ccDates">
       <span class="${nextLate?"no":nextD?"":"warn"}">下次跟进 ${esc(nextD||"未设")}${nextLate?" · 已过":""}</span>
       <span class="${goalLate?"no":goalAt?"":"warn"}">阶段目标 ${esc(goalAt||"未设")}${goalLate?" · 已过":""}</span>
     </div>
     ${open?`<div class="ccBody">
-    <div class="ccOps">${canCar(x)?`<button class="btn sm gh" data-cedit="${x.id}">编辑档案</button><button class="btn sm danger" data-cdel="${x.id}">归档</button>`:""}</div>
+    <div class="ccOps">${x.del?(isStaff()?`<button class="btn sm gh" data-cundel="${x.id}">恢复档案</button>`:""):(canCar(x)?`<button class="btn sm gh" data-cedit="${x.id}">编辑档案</button><button class="btn sm danger" data-cdel="${x.id}">归档</button>`:"")}</div>
     ${x.goal?`<div class="muted" style="margin-bottom:8px">本阶段目标：${esc(x.goal)}</div>`:""}
     ${x.note?`<div class="muted" style="margin-top:8px">备注：${esc(x.note)}</div>`:""}
     ${ed?`<div class="form formLG" style="margin-top:12px;grid-template-columns:1fr 1fr;background:#F7F9FB;border:1px solid var(--line);border-radius:11px;padding:13px 14px">
@@ -2722,7 +2758,7 @@ function renderCarriers(){
       ${isStaff()?`<div style="grid-column:1/-1"><label>负责人</label><select data-aown0="${x.id}"><option value="">${esc(WHO_NAME[x.who]||x.who)} 本人</option>${ppl().map(p=>`<option value="${p}">指派给：${esc(WHO_NAME[p]||p)}</option>`).join("")}</select></div>`:""}
       <div class="row" style="grid-column:1/-1"><button class="btn sm" data-aadd="${x.id}">${mine?"＋ 加任务":"＋ 派任务"}</button></div>
     </div>`:""}
-    </div>`:`<div class="ccFoot"><span class="muted">${h.open?`${h.open} 项未闭环`:(h.done?"全部闭环":"暂无任务")}${h.review?` · 待验收 ${h.review}`:""}</span><button class="btn sm gh" data-ctog="${x.id}">展开任务与进展</button></div>`}
+    </div>`:`<div class="ccFoot"><button class="btn sm gh" data-ctog="${x.id}">展开任务与进展</button></div>`}
    </div>`;}).join("")
    :`<div class="muted" style="margin-top:8px">${a.length?"筛选后没有匹配的客户档案":"还没有客户档案 —— 分到客户/项目后先建一份档案，再往下加任务"}${!a.length&&allow?` <button class="btn sm gh" data-cempty="${id}">＋ 先登记第一份</button>`:""}</div>`;
   const openN=a.reduce((n,x)=>n+carHealth(x).open,0);
