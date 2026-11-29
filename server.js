@@ -2900,10 +2900,46 @@ app.get("/api/state", (req, res) => {
   res.json({ ok: true, who: me.id, role: me.role, doc: docForClient(me, DOC || null) });
 });
 
+/* 新人保存整份文档时，只允许改自己赋能计划的「任务完成 / 收获」；
+   不能新建计划、改标题/日期/类型、自评或归档，也不能碰别人的计划。 */
+function sanitizeNewbieEnable(incoming, me) {
+  if (!incoming || !incoming.enable || !Array.isArray(incoming.enable.list)) return incoming;
+  const oldMap = {};
+  ((DOC && DOC.enable && DOC.enable.list) || []).forEach(x => { if (x && x.id) oldMap[x.id] = x; });
+  const out = [];
+  incoming.enable.list.forEach(x => {
+    if (!x || x.who !== me.id) return;
+    const old = oldMap[x.id];
+    if (!old) return;
+    const reviewed = (Number(old.status) || 0) === 2 || !!(old.review && old.review.at);
+    const inItems = {};
+    (x.items || []).forEach(i => { if (i && i.id) inItems[i.id] = i; });
+    const items = reviewed ? (old.items || []) : (old.items || []).map(i => {
+      if (!i || i.del) return i;
+      const n = inItems[i.id];
+      if (!n) return i;
+      return Object.assign({}, i, { done: !!n.done, doneAt: n.done ? (n.doneAt || i.doneAt || Date.now()) : 0 });
+    });
+    const its = items.filter(i => i && !i.del);
+    const allDone = its.length > 0 && its.every(i => i.done);
+    out.push(Object.assign({}, old, {
+      items,
+      note: reviewed ? (old.note || "") : (typeof x.note === "string" ? x.note.slice(0, 2000) : (old.note || "")),
+      status: reviewed ? 2 : (allDone ? 1 : 0),
+      review: old.review || null,
+      /* 用服务器时间，避免客户端时钟异常或伪造超大时间戳压过导师后续修改 */
+      updatedAt: Date.now()
+    }));
+  });
+  incoming.enable = { t: Math.max(Number(incoming.enable.t) || 0, Date.now()), list: out };
+  return incoming;
+}
+
 app.post("/api/save", async (req, res) => {
   const me = tokenFromReq(req);
   if (!me) return res.status(401).json({ ok: false, msg: "未登录或会话失效" });
   const incoming = normDoc(req.body && req.body.doc);
+  if (me.role === "newbie") sanitizeNewbieEnable(incoming, me);
   const oldIds = new Set(((DOC && DOC.issues && DOC.issues.list) || []).map(x => x.id));
   const oldActs = new Set();
   ((DOC && DOC.carriers && DOC.carriers.list) || []).forEach(c => (c.actions || []).forEach(v => oldActs.add(c.id + "." + v.id)));

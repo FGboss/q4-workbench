@@ -341,6 +341,8 @@
   .enForm input,.enForm select,.enForm textarea{border:1px solid var(--line);border-radius:9px;padding:8px 10px;font-size:13px;background:#fff;color:var(--ink);width:100%}
   .enForm .full{grid-column:1/-1}
   .enForm textarea{min-height:86px;resize:vertical}
+  .chip.opt{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
+  .chip.opt input{width:14px;height:14px;margin:0;accent-color:var(--blue);flex:none}
 
   @media(max-width:760px){.enGrid{grid-template-columns:1fr}.enForm{grid-template-columns:1fr}}
   /* 产品地图 · 全部档位 */
@@ -564,7 +566,7 @@
       <div id="passport"></div>
     </section>
     <section id="enableSec">
-      <h2>本周赋能计划 <span class="h">导师/主管按你近期表现临时发起：液晶板块专题、工具软件、客户实战等；完成情况自动进入月度复盘与能力评估证据</span></h2>
+      <h2>本周赋能计划 <span class="h">导师/主管按你近期表现临时发起：液晶板块、工具软件、现场实战等；可同时覆盖多个学习方向，完成后自动进入月度复盘与能力评估证据</span></h2>
       <div class="card pad" id="enableBlk"></div>
     </section>
     <section>
@@ -2240,7 +2242,9 @@ function planConfirmed(id){
    数据：DOC.enable.list，按 id + updatedAt 合并，服务端已加入 mergeDoc。
    状态：0 进行中（含未开始/已到期）→ 1 待评估（全部勾完）→ 2 已评估
    ===================================================================== */
-const EN_TYPES=["液晶板块","工具软件","客户实战","其他"];
+/* 类型是多选：一次培训可能覆盖液晶、工具软件、客户实战等多个方向；
+   下面只是常用选项，导师可在「补充类型」里自定义。 */
+const EN_TYPE_OPTS=["液晶板块","产品原理","工具软件","硬件调试","软件配置","方案讲解","客户沟通","现场实战","客户实战","流程规范","项目管理","文档沉淀","认证课程"];
 const EN_ST={OPEN:0,DONE:1,REVIEWED:2};
 let EN_FORM=null;      // 正在新建/编辑的表单数据；null=不显示
 let EN_REV=null;       // 正在写评估的计划 id
@@ -2252,6 +2256,20 @@ function enDoneN(x){return enItems(x).filter(i=>i.done).length;}
 function enTotalN(x){return enItems(x).length;}
 function enAllDone(x){const a=enItems(x);return a.length>0&&a.every(i=>i.done);}
 function enProgress(x){const total=enTotalN(x),done=enDoneN(x);return {total,done,pct:total?Math.round(done/total*100):0};}
+/* 兼容旧数据：老计划只有 type 字符串；新计划用 types 数组（可多选） */
+function enTypes(x){
+ if(x&&Array.isArray(x.types)){const a=x.types.filter(Boolean);if(a.length)return a;}
+ return (x&&x.type)?[x.type]:[];
+}
+function enTypeText(x,max){
+ const a=enTypes(x);if(!a.length)return "";
+ const n=max>0?max:a.length;
+ return a.slice(0,n).join(" / ")+(a.length>n?" 等":"");
+}
+function enBatchN(x){
+ if(!x||!x.batchId)return 0;
+ return ((DOC.enable&&DOC.enable.list)||[]).filter(y=>y&&!y.del&&y.batchId===x.batchId).length;
+}
 function enToday(){return dayKeyOf(nowT());}
 function enDayAdd(day,n){const d=new Date(day+"T00:00:00Z");d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
 function enWeekBounds(){
@@ -2282,10 +2300,22 @@ function enReviewFormHTML(x){
 }
 function enFormHTML(){
  const d=EN_FORM||{},wb=enWeekBounds();
- const whoOpts=ppl().slice();if(d.who&&whoOpts.indexOf(d.who)<0)whoOpts.push(d.who);
+ const edit=!!d.id;
+ const types=Array.isArray(d.types)&&d.types.length?d.types.slice():(d.type?[d.type]:[]);
+ const whoList=Array.isArray(d.whoList)?d.whoList.slice():(edit&&d.who?[d.who]:[]);
+ const whoOpts=ppl().slice();
+ /* 自定义类型也作为可勾选项出现，编辑旧计划时不丢类型 */
+ const typeOpts=EN_TYPE_OPTS.slice();
+ types.forEach(t=>{if(typeOpts.indexOf(t)<0)typeOpts.push(t);});
+ const sib=edit?enBatchN(d):0;
  return `<div class="enForm" id="enFormBox" style="border-top:1px dashed var(--line);padding-top:10px;margin-top:10px">
-  <label>给谁<select id="enWho">${whoOpts.map(id=>`<option value="${id}" ${d.who===id?"selected":""}>${esc(enWhoName(id))}</option>`).join("")}</select></label>
-  <label>类型<select id="enType">${EN_TYPES.map(t=>`<option ${d.type===t?"selected":""}>${t}</option>`).join("")}</select></label>
+  ${edit?`<div class="full" style="font-size:12.6px;color:var(--ink2)">学员：<b>${esc(enWhoName(d.who))}</b>${sib>1?`　·　同批 ${sib} 人，本次修改只影响该学员`:""}</div>`
+   :`<div class="full"><div class="muted" style="font-size:12.2px;margin-bottom:5px">给谁（可多选，一次可安排多位学员；保存后每人各一条计划，各自打卡）</div>
+     <div class="chips" id="enWhoChips">${whoOpts.map(id=>`<label class="chip b opt ${whoList.indexOf(id)>=0?"sel":""}"><input type="checkbox" data-enwho="${esc(id)}" ${whoList.indexOf(id)>=0?"checked":""}>${esc(enWhoName(id))}</label>`).join("")}<button type="button" class="mini b" data-enwhoall="1">全选</button><button type="button" class="mini" data-enwhoclear="1">清空</button></div>
+     <div class="muted" id="enWhoHint" style="font-size:11.8px;margin-top:4px">${whoList.length?`已选 ${whoList.length} 人`:"未选择学员"}</div></div>`}
+  <div class="full"><div class="muted" style="font-size:12.2px;margin-bottom:5px">类型（可多选，一次培训可覆盖多个学习方向）</div>
+   <div class="chips" id="enTypeChips">${typeOpts.map(t=>`<label class="chip b opt ${types.indexOf(t)>=0?"sel":""}"><input type="checkbox" data-entype="${esc(t)}" ${types.indexOf(t)>=0?"checked":""}>${esc(t)}</label>`).join("")}</div></div>
+  <label class="full">补充类型（可选，自定义）<input id="enTypeOther" value="${esc(d.typeOther||"")}" placeholder="例：点屏工具专项 / 竞品对比"></label>
   <label class="full">标题<input id="enTitle" value="${esc(d.title||"")}" placeholder="例：液晶板块专项 · 1080i 反复上信号排查"></label>
   <label class="full">目标（一句话，可验收）<input id="enGoal" value="${esc(d.goal||"")}" placeholder="例：能独立完成 3 类液晶信号异常的定位与客户回复"></label>
   <label>开始<input type="date" id="enStart" value="${esc(d.startAt||wb[0])}"></label>
@@ -2300,10 +2330,11 @@ function enFormHTML(){
 function enCardHTML(x){
  const p=enProgress(x),sx=enStatus(x),mine=mineP(x.who);
  const items=enItems(x),locked=!!x.del||(Number(x.status)||0)===EN_ST.REVIEWED;
+ const ttl=enTypeText(x,2)||"其他",bn=enBatchN(x);
  return `<div class="enCard ${sx.k===1?"pending":enCur(x)?"cur":""}" id="en-${x.id}">
-  <div class="enHead"><div><span class="tag ${x.type==="液晶板块"?"pri":"base"}" style="margin-right:6px">${esc(x.type||"其他")}</span><span class="enTitle">${esc(x.title||"未命名计划")}</span></div>
+  <div class="enHead"><div><span class="tag ${enTypes(x).indexOf("液晶板块")>=0?"pri":"base"}" style="margin-right:6px">${esc(ttl)}</span><span class="enTitle">${esc(x.title||"未命名计划")}</span></div>
    <span class="tag ${x.del?"gy":sx.cls}">${x.del?"已归档":sx.t}</span></div>
-  <div class="enMeta">${esc(enWhoName(x.who))} · ${esc(x.startAt||"?")} ~ ${esc(x.endAt||"?")} · 发起人 ${esc(enWhoName(x.by))}</div>
+  <div class="enMeta">${esc(enWhoName(x.who))} · ${esc(x.startAt||"?")} ~ ${esc(x.endAt||"?")} · 发起人 ${esc(enWhoName(x.by))}${bn>1?` · 同批 ${bn} 人`:""}</div>
   ${x.goal?`<div class="enGoal">目标：${esc(x.goal)}</div>`:""}
   <div class="enItems">${items.map(it=>`<label class="enItem ${it.done?"done":""}">
     <input type="checkbox" data-entog="${x.id}.${it.id}" ${it.done?"checked":""} ${locked?"disabled":""}>
@@ -2327,21 +2358,43 @@ function renderEnable(){
  /* 导师点「查看全部」时把已归档也列出来，可直接恢复；
     新人始终只看未归档，避免历史归档干扰。 */
  const ids=ppl();
- let list=((DOC.enable||{}).list||[]).filter(x=>x&&ids.indexOf(x.who)>=0&&((EN_ALL&&isStaff())?true:!x.del));
+ const allOfScope=((DOC.enable||{}).list||[]).filter(x=>x&&ids.indexOf(x.who)>=0);
+ const archivedN=isStaff()?allOfScope.filter(x=>x.del).length:0;
+ let list=allOfScope.filter(x=>((EN_ALL&&isStaff())?true:!x.del));
  const rank=x=>{const k=x.del?-1:enStatus(x).k;return k===1?0:k===0?1:2;};
  list.sort((a,b)=>rank(a)-rank(b)||String(b.endAt||"").localeCompare(String(a.endAt||""))||((b.updatedAt||0)-(a.updatedAt||0)));
  const shown=EN_ALL?list:list.slice(0,6);
+ const moreN=EN_ALL?0:(list.length>6?list.length:archivedN);
  box.innerHTML=`<div class="row" style="justify-content:space-between;gap:9px;align-items:flex-start">
-   <div class="muted" style="font-size:12.2px;max-width:640px">${isNew()?"导师/主管会根据你近期的表现临时安排专题；做完勾选、写上收获，导师评估后会进入月度复盘与能力证据。":"按新人近期表现临时发起（液晶板块 / 工具软件 / 客户实战），不要求每周都有；新人完成后写评估，自动进入月度复盘证据。"}</div>
+   <div class="muted" style="font-size:12.2px;max-width:640px">${isNew()?"导师/主管会根据你近期的表现临时安排专题；做完勾选、写上收获，导师评估后会进入月度复盘与能力证据。":"按新人近期表现临时发起，不要求每周都有；可一次选多位学员、多个学习方向；新人完成后写评估，自动进入月度复盘证据。"}</div>
    ${isStaff()?`<button class="btn sm" data-ennew="1">＋ 新建赋能计划</button>`:""}</div>
   ${EN_FORM?enFormHTML():""}
-  ${list.length?`<div class="enGrid">${shown.map(enCardHTML).join("")}</div>`:`<div class="empty" style="margin-top:10px">${isNew()?"本周还没有赋能计划，先按「今天三件事」推进；导师/主管发起后会出现在这里。":"还没有赋能计划。点右上角新建，建议一次 3–5 条、一周内可完成。"}</div>`}
-  ${list.length>6?`<div class="row" style="justify-content:center;margin-top:10px"><button class="btn sm gh" data-enall="1">${EN_ALL?"收起历史":"查看全部（"+list.length+"）"}</button></div>`:""}`;
+  ${list.length?`<div class="enGrid">${shown.map(enCardHTML).join("")}</div>`:`<div class="empty" style="margin-top:10px">${isNew()?"本周还没有赋能计划，先按「今天三件事」推进；导师/主管发起后会出现在这里。":"还没有赋能计划。点右上角新建，可一次选多位学员与多个学习方向，建议每人 3–5 条、一周内可完成。"}</div>`}
+  ${(EN_ALL||moreN)?`<div class="row" style="justify-content:center;margin-top:10px"><button class="btn sm gh" data-enall="1">${EN_ALL?"收起历史":(list.length>6?`查看全部（${list.length}）`:`查看已归档（${moreN}）`)}</button></div>`:""}`;
  /* 表单草稿：外部同步/重绘时不丢正在输入的内容 */
- [["enWho","who"],["enType","type"],["enTitle","title"],["enGoal","goal"],["enStart","startAt"],["enEnd","endAt"],["enItems","items"]].forEach(([id,k])=>{
+ [["enTypeOther","typeOther"],["enTitle","title"],["enGoal","goal"],["enStart","startAt"],["enEnd","endAt"],["enItems","items"]].forEach(([id,k])=>{
   const el=document.getElementById(id);if(!el)return;
   const sync=()=>{EN_FORM=EN_FORM||{};EN_FORM[k]=el.value;};
   el.oninput=sync;el.onchange=sync;
+ });
+ /* 多选学员 / 多选类型 */
+ box.querySelectorAll("[data-enwho]").forEach(c=>c.onchange=()=>{
+  const arr=[...box.querySelectorAll("[data-enwho]:checked")].map(x=>x.dataset.enwho);
+  EN_FORM=EN_FORM||{};EN_FORM.whoList=arr;
+  const lab=c.closest("label");if(lab)lab.classList.toggle("sel",c.checked);
+  const h=document.getElementById("enWhoHint");if(h)h.textContent=arr.length?`已选 ${arr.length} 人`:"未选择学员";
+ });
+ const setAllWho=on=>{
+  box.querySelectorAll("[data-enwho]").forEach(c=>{c.checked=on;const l=c.closest("label");if(l)l.classList.toggle("sel",on);});
+  EN_FORM=EN_FORM||{};EN_FORM.whoList=on?ppl().slice():[];
+  const h=document.getElementById("enWhoHint");if(h)h.textContent=on?`已选 ${ppl().length} 人`:"未选择学员";
+ };
+ const wa=box.querySelector("[data-enwhoall]");if(wa)wa.onclick=()=>setAllWho(true);
+ const wc=box.querySelector("[data-enwhoclear]");if(wc)wc.onclick=()=>setAllWho(false);
+ box.querySelectorAll("[data-entype]").forEach(c=>c.onchange=()=>{
+  const arr=[...box.querySelectorAll("[data-entype]:checked")].map(x=>x.dataset.entype);
+  EN_FORM=EN_FORM||{};EN_FORM.types=arr;
+  const lab=c.closest("label");if(lab)lab.classList.toggle("sel",c.checked);
  });
  /* 勾选任务 */
  box.querySelectorAll("[data-entog]").forEach(cb=>cb.onchange=()=>{
@@ -2358,10 +2411,11 @@ function renderEnable(){
   p.note=t.value;p.updatedAt=nowT();DOC.enable.t=nowT();touch();
  });
  /* 新建 / 编辑 / 取消 */
- const nb=box.querySelector("[data-ennew]");if(nb)nb.onclick=()=>{EN_FORM={};EN_REV=null;renderEnable();};
+ const nb=box.querySelector("[data-ennew]");if(nb)nb.onclick=()=>{EN_FORM={whoList:[],types:[],typeOther:""};EN_REV=null;renderEnable();};
  box.querySelectorAll("[data-enedit]").forEach(b=>b.onclick=()=>{
   const p=enList().find(x=>x.id===b.dataset.enedit);if(!p)return;
-  EN_FORM={id:p.id,who:p.who,type:p.type,title:p.title,goal:p.goal||"",startAt:p.startAt||"",endAt:p.endAt||"",
+  EN_FORM={id:p.id,who:p.who,batchId:p.batchId||"",whoList:[p.who],types:enTypes(p),typeOther:"",
+   title:p.title||"",goal:p.goal||"",startAt:p.startAt||"",endAt:p.endAt||"",
    items:enItems(p).map(i=>i.text).join("\n")};
   EN_REV=null;renderEnable();
  });
@@ -2369,27 +2423,38 @@ function renderEnable(){
  /* 保存计划 */
  const sb=box.querySelector("[data-ensave]");if(sb)sb.onclick=()=>{
   const g=id=>document.getElementById(id);
-  const who=(g("enWho")||{}).value||"",type=(g("enType")||{}).value||EN_TYPES[0];
   const title=((g("enTitle")||{}).value||"").trim(),goal=((g("enGoal")||{}).value||"").trim();
   const startAt=(g("enStart")||{}).value||"",endAt=(g("enEnd")||{}).value||"";
   const lines=String((g("enItems")||{}).value||"").split(/\n+/).map(s=>s.trim()).filter(Boolean);
-  if(!who||ppl().indexOf(who)<0)return alert("请选择新人");
+  const pid=sb.dataset.ensave||"";
+  const pre=pid?enList().find(x=>x.id===pid):null;
+  const whoList=pre?[pre.who]:[...box.querySelectorAll("[data-enwho]:checked")].map(c=>c.dataset.enwho);
+  const types=[...box.querySelectorAll("[data-entype]:checked")].map(c=>c.dataset.entype);
+  const other=((g("enTypeOther")||{}).value||"").trim();
+  if(other&&types.indexOf(other)<0)types.push(other);
+  if(!whoList.length)return alert("请选择至少一位学员");
+  if(!types.length)return alert("请选择至少一个类型（或在「补充类型」里填写）");
   if(!title)return alert("请填标题");
   if(!lines.length)return alert("至少写 1 条任务");
   if(startAt&&endAt&&endAt<startAt)return alert("结束日期不能早于开始日期");
-  const id=sb.dataset.ensave||"";
-  const p=id?enList().find(x=>x.id===id):null;
-  const oldItems=p?enItems(p):[];
+  const oldItems=pre?enItems(pre):[];
   const items=lines.map(t=>{
    const prev=oldItems.find(o=>o.text===t);
    return prev?{id:prev.id,text:t,done:!!prev.done,doneAt:prev.doneAt||0}:{id:uid(),text:t,done:false,doneAt:0};
   });
   const allDone=items.length>0&&items.every(i=>i.done);
-  const made=p||{id:uid(),who,by:WHO,createdAt:nowT(),replies:[],review:null};
-  made.who=who;made.type=type;made.title=title;made.goal=goal;made.startAt=startAt;made.endAt=endAt;
-  made.items=items;made.by=made.by||WHO;made.updatedAt=nowT();
-  made.status=allDone?(made.review&&made.review.at?EN_ST.REVIEWED:EN_ST.DONE):EN_ST.OPEN;
-  if(!p)DOC.enable.list.push(made);
+  const batchId=pre?(pre.batchId||pre.id):uid();
+  whoList.forEach(who=>{
+   const made=pre||{id:uid(),who,by:WHO,createdAt:nowT(),replies:[],review:null,batchId};
+   made.who=who;made.batchId=batchId;
+   made.types=types.slice();made.type=types[0]||"";
+   made.title=title;made.goal=goal;made.startAt=startAt;made.endAt=endAt;
+   /* 多选新建时每人一份独立任务（各自勾选/评估）；编辑时沿用原任务 id，保留完成状态 */
+   made.items=pre?items:items.map(i=>({id:uid(),text:i.text,done:false,doneAt:0}));
+   made.by=made.by||WHO;made.updatedAt=nowT();
+   made.status=allDone?(made.review&&made.review.at?EN_ST.REVIEWED:EN_ST.DONE):EN_ST.OPEN;
+   if(!pre)DOC.enable.list.push(made);
+  });
   DOC.enable.t=nowT();EN_FORM=null;touch();render();renderHome();
  };
  /* 归档 */
@@ -3779,7 +3844,7 @@ function evidenceFor(who){
   const p=enProgress(x);
   if(!p.done&&(Number(x.status)||0)!==EN_ST.REVIEWED)return;
   const stars=(Number(x.status)||0)===EN_ST.REVIEWED?" · 导师评估 "+"★".repeat(Math.max(0,Math.min(5,+((x.review||{}).rating)||0))):"";
-  push("赋能计划",`赋能：${(x.title||"未命名").slice(0,24)}（${x.type||"其他"}）· ${p.done}/${p.total} 项${stars}`);
+  push("赋能计划",`赋能：${(x.title||"未命名").slice(0,24)}（${enTypeText(x)||"其他"}）· ${p.done}/${p.total} 项${stars}`);
  });
  return out;
 }
