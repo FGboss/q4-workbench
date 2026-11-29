@@ -2369,7 +2369,7 @@ function renderEnable(){
    <div class="muted" style="font-size:12.2px;max-width:640px">${isNew()?"导师/主管会根据你近期的表现临时安排专题；做完勾选、写上收获，导师评估后会进入月度复盘与能力证据。":"按新人近期表现临时发起，不要求每周都有；可一次选多位学员、多个学习方向；新人完成后写评估，自动进入月度复盘证据。"}</div>
    ${isStaff()?`<button class="btn sm" data-ennew="1">＋ 新建赋能计划</button>`:""}</div>
   ${EN_FORM?enFormHTML():""}
-  ${list.length?`<div class="enGrid">${shown.map(enCardHTML).join("")}</div>`:`<div class="empty" style="margin-top:10px">${isNew()?"本周还没有赋能计划，先按「今天三件事」推进；导师/主管发起后会出现在这里。":"还没有赋能计划。点右上角新建，可一次选多位学员与多个学习方向，建议每人 3–5 条、一周内可完成。"}</div>`}
+  ${list.length?`<div class="enGrid">${shown.map(enCardHTML).join("")}</div>`:`<div class="empty" style="margin-top:10px">${isNew()?"本周还没有赋能计划，先按「今天三件事」推进；导师/主管发起后会出现在这里。":(archivedN?"当前没有进行中的计划；点下方「查看已归档」可恢复历史计划。":"还没有赋能计划。点右上角新建，可一次选多位学员与多个学习方向，建议每人 3–5 条、一周内可完成。")}</div>`}
   ${(EN_ALL||moreN)?`<div class="row" style="justify-content:center;margin-top:10px"><button class="btn sm gh" data-enall="1">${EN_ALL?"收起历史":(list.length>6?`查看全部（${list.length}）`:`查看已归档（${moreN}）`)}</button></div>`:""}`;
  /* 表单草稿：外部同步/重绘时不丢正在输入的内容 */
  [["enTypeOther","typeOther"],["enTitle","title"],["enGoal","goal"],["enStart","startAt"],["enEnd","endAt"],["enItems","items"]].forEach(([id,k])=>{
