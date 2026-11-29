@@ -1991,6 +1991,24 @@ function weekRangeFor(day) {
   for (let i = 6; i >= 0; i--) days.push(dayAdd(end, -i));
   return { start: days[0], end, days, current: false };
 }
+/* 周报用的赋能进度：与本周区间有交集的计划（含跨周计划），口径与站内卡片、日报一致。
+   只统计本人、未归档；计划无日期也算进行中；旧数据缺 items/status 时按空与 0 处理。 */
+function weeklyEnableStats(who, S, range) {
+  const list = ((((S.D || {}).enable || {}).list) || []).filter(x => x && !x.del && x.who === who)
+    .filter(x => {
+      const st = String(x.startAt || "").slice(0, 10), en = String(x.endAt || "").slice(0, 10);
+      return (!st || st <= range.end) && (!en || en >= range.start);
+    });
+  const items = x => (x.items || []).filter(i => i && !i.del);
+  const total = list.reduce((n, x) => n + items(x).length, 0);
+  const done = list.reduce((n, x) => n + items(x).filter(i => i.done).length, 0);
+  /* status=2 为导师已评估；全部完成但未评估的才计入待办，避免重复提醒 */
+  const pending = list.filter(x => {
+    const its = items(x);
+    return its.length && its.every(i => i.done) && (Number(x.status) || 0) !== 2;
+  }).length;
+  return { list, total, done, pending };
+}
 function buildWeeklyReport(day, opts) {
   const o = opts || {};
   const range = weekRangeFor(day || bjKey(Date.now()));
@@ -2009,16 +2027,21 @@ function buildWeeklyReport(day, opts) {
     const acts = tasksOf(u, S);
     const doneIn = acts.filter(v => (v.st || 0) === 2 && range.days.indexOf(bjKey(v.cfmAt || v.updatedAt)) >= 0);
     const steps = nextStepsFor(u, S, s, range.end);
-    return { u, s, p, risk, doneIn, steps };
+    const en = weeklyEnableStats(u.id, S, range);
+    return { u, s, p, risk, doneIn, steps, en };
   });
   const reds = rows.filter(x => x.risk.level === "red");
   const yels = rows.filter(x => x.risk.level === "yellow");
   const totalDone = rows.reduce((n, x) => n + x.doneIn.length, 0);
+  const enTotal = rows.reduce((n, x) => n + x.en.total, 0);
+  const enDone = rows.reduce((n, x) => n + x.en.done, 0);
+  const enPend = rows.reduce((n, x) => n + x.en.pending, 0);
+  const enBit = enTotal ? `；本周赋能完成 <b>${enDone}/${enTotal}</b> 项${enPend ? `（${enPend} 条待评估）` : ""}` : "";
   const head = reds.length
-    ? `${rl}有 <b>${reds.length}</b> 人需要介入（${reds.map(x => h(x.u.name)).join("、")}）${yels.length ? `，${yels.length} 人需关注` : ""}；共闭环 <b>${totalDone}</b> 项任务/项目。`
+    ? `${rl}有 <b>${reds.length}</b> 人需要介入（${reds.map(x => h(x.u.name)).join("、")}）${yels.length ? `，${yels.length} 人需关注` : ""}；共闭环 <b>${totalDone}</b> 项任务/项目${enBit}。`
     : yels.length
-      ? `${rl}无人需要紧急介入，<b>${yels.length}</b> 人需关注（${yels.map(x => h(x.u.name)).join("、")}）；共闭环 <b>${totalDone}</b> 项。`
-      : `${rl}整体正常，共闭环 <b>${totalDone}</b> 项任务/项目。`;
+      ? `${rl}无人需要紧急介入，<b>${yels.length}</b> 人需关注（${yels.map(x => h(x.u.name)).join("、")}）；共闭环 <b>${totalDone}</b> 项${enBit}。`
+      : `${rl}整体正常，共闭环 <b>${totalDone}</b> 项任务/项目${enBit}。`;
 
   const arrow = (a, b) => {
     if (a == null || b == null) return "";
@@ -2044,6 +2067,7 @@ function buildWeeklyReport(day, opts) {
       <div style="font-size:14.5px;font-weight:700;color:#17558F">${appLink("#tab=plan", x.u.name)} ${lightTag(x.risk.level)}</div>
       <div style="margin-top:6px;font-size:12.8px;color:#2C3E50"><b>${rl}成果：</b>${ach.length ? ach.slice(0, 4).map(h).join("；") : "无闭环，学习/业务动作较少"}</div>
       <div style="margin-top:4px;font-size:12.5px;color:#5C6772"><b>与上周对比：</b>活跃天数 ${x.s.activeDays} 天 ${arrow(x.s.activeDays, x.p.activeDays)}　·　通关 ${x.s.nodesNew} 个 ${arrow(x.s.nodesNew, x.p.nodesNew)}　·　小测 ${x.s.quizAcc != null ? x.s.quizAcc + "%" : "—"} ${arrow(x.s.quizAcc, x.p.quizAcc)}　·　闭环 ${x.doneIn.length} 项</div>
+      ${x.en.total ? `<div style="margin-top:4px;font-size:12.8px;color:${x.en.pending ? "#7A4C12" : "#1A5276"}"><b>本周赋能：</b>${x.en.done}/${x.en.total} 项${x.en.pending ? ` · ${x.en.pending} 条已完成待你评估` : ""}${x.en.list.length ? `（${x.en.list.slice(0, 2).map(p => h(p.title || "未命名")).join("、")}${x.en.list.length > 2 ? " 等" : ""}）` : ""}</div>` : ""}
       ${(x.risk.red.concat(x.risk.yellow)).length ? `<div style="margin-top:4px;font-size:12.8px;color:#8C2B1F"><b>风险：</b>${x.risk.red.concat(x.risk.yellow).slice(0, 3).map(h).join("；")}</div>` : ""}
       <div style="margin-top:4px;font-size:12.8px;color:#1A5276"><b>下周重点：</b>${x.steps.map(h).join("；")}</div>
       <div style="margin-top:4px;font-size:12.8px;color:#7A4C12"><b>建议我做什么：</b>${mentorAct.slice(0, 2).map(h).join("；")}</div>
@@ -2075,6 +2099,7 @@ function buildWeeklyReport(day, opts) {
   const weekActions = [];
   if (reds.length) weekActions.push(`逐个过一遍红灯项（${reds.map(x => x.u.name).join("、")}），当场定责任人与截止日`);
   if (rows.some(x => x.risk.reviews.length)) weekActions.push("把待验收清零，验收意见写清「差什么、怎么改」");
+  if (rows.some(x => x.en.pending)) weekActions.push("把已完成的赋能计划评估掉，写清掌握程度与下一步练法");
   if (rows.some(x => x.s.dr14 === 0)) weekActions.push("安排下周演练排期，至少每人 1 次");
   if (noTask.length || noNext.length) weekActions.push("带着新人把「有档案无任务」「无下次跟进」的客户补齐下一步");
   if (!weekActions.length) weekActions.push("保持每周复盘节奏，提前锁定下周 3 件事");
@@ -2117,6 +2142,15 @@ function buildNewbieWeekly(u, day, S0) {
 
   const newCars = S.carriers.filter(c => c.who === u.id && inRange(c.createdAt));
   const touchedCars = S.carriers.filter(c => c.who === u.id && inRange(c.updatedAt) && !inRange(c.createdAt));
+  const en = weeklyEnableStats(u.id, S, range);
+  const enLines = en.list.map(x => {
+    const its = (x.items || []).filter(i => i && !i.del);
+    const d = its.filter(i => i.done).length;
+    const ty = (x.types || []).filter(Boolean).slice(0, 2).join(" / ") || x.type || "";
+    const rv = (Number(x.status) || 0) === 2 && x.review && +x.review.rating
+      ? ` · 导师评估 ${"★".repeat(Math.max(0, Math.min(5, +x.review.rating)))}` : "";
+    return `${h(String(x.title || "未命名").slice(0, 30))}${ty ? `（${h(String(ty).slice(0, 16))}）` : ""} · ${d}/${its.length} 项${rv}`;
+  });
   const logsIn = [];
   acts.forEach(v => (v.log || []).filter(y => !y.del && y.by === u.id && inRange(y.at))
     .forEach(y => logsIn.push(`${v.car} · ${v.text}：${y.text}`)));
@@ -2153,8 +2187,8 @@ function buildNewbieWeekly(u, day, S0) {
     .slice(0, 2).forEach(v => blockItems.push(`<b>${h(v.text)}</b> 已停滞 ${waitDays(v.updatedAt)} 天，建议本周内更新进展或重排截止日`));
   const blockHtml = blockItems.length ? ul(blockItems, "#8C2B1F") : `<div style="font-size:12.5px;color:#3C6B1A">本周没有记录卡点或被退回的内容。</div>`;
 
-  const oneLine = (doneIn.length || s.nodesNew || s.carsIn || s.quizTotal)
-    ? `本周闭环 ${doneIn.length} 项、通关 ${s.nodesNew} 个节点、小测 ${s.quizAcc != null ? s.quizAcc + "%" : "—"}${newCars.length ? `、新登记客户 ${newCars.length} 个` : ""}${returned.length ? `；${returned.length} 项被退回待改` : ""}。`
+  const oneLine = (doneIn.length || s.nodesNew || s.carsIn || s.quizTotal || en.total)
+    ? `本周闭环 ${doneIn.length} 项、通关 ${s.nodesNew} 个节点、小测 ${s.quizAcc != null ? s.quizAcc + "%" : "—"}${newCars.length ? `、新登记客户 ${newCars.length} 个` : ""}${en.total ? `、赋能 ${en.done}/${en.total} 项` : ""}${returned.length ? `；${returned.length} 项被退回待改` : ""}。`
     : "本周记录较少，下周先从一个小目标开始。";
 
   return { range, html: `<div style="border:1px solid #E3E8EE;border-radius:10px;padding:14px 16px;margin-top:12px">
@@ -2164,6 +2198,9 @@ function buildNewbieWeekly(u, day, S0) {
       `<ul style="margin:5px 0 0 18px;padding:0;font-size:13px;color:#274A0F">${recW.highlights.map(x => `<li>${h(x.text)}</li>`).join("")}</ul>
        <div style="font-size:12px;color:#7C8896;margin-top:4px">${h(recW.support)}</div>`, "green") : ""}
     ${mailBox("本周成果", ach.length ? ul(ach) : `<div style="font-size:12.5px;color:#7C8896">本周还没有闭环或学习记录</div>`, "green")}
+    ${en.total ? mailBox("本周赋能",
+      `<div style="font-size:12.8px;color:#2C3E50">导师/主管本周为你安排 ${en.list.length} 项专题，完成 <b>${en.done}/${en.total}</b> 项${en.pending ? `，其中 ${en.pending} 条已完成待导师评估` : ""}。</div>
+       ${enLines.length ? ul(enLines) : ""}`, en.pending ? "yellow" : "green") : ""}
     ${mailBox("与上周对比", `<table style="border-collapse:collapse;width:100%;font-size:12.5px;margin-top:4px"><tr style="text-align:left"><td style="padding:5px 8px;color:#7C8896">指标</td><td style="padding:5px 8px;color:#7C8896">本周</td><td style="padding:5px 8px;color:#7C8896">上周同期</td></tr>${cmp}</table>`, "yellow")}
     ${mailBox("本周卡点与应对", blockHtml, blockItems.length ? "red" : "green")}
     ${mailBox(stepTitle, `<ol style="margin:5px 0 0 18px;padding:0;font-size:13px;color:#1A5276">${steps.map(t => `<li>${h(t)}</li>`).join("")}</ol>`, "yellow")}
