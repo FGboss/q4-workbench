@@ -351,7 +351,10 @@ function emptyDoc() {
     triggers: { t: 0, list: [] }, fae: { t: 0, map: {} }, reviews: { t: 0, map: {} }, checkins: { t: 0, list: [] },
     quiz: { t: 0, list: [] }, deposits: { t: 0, list: [] }, reveals: { t: 0, list: [] },
     varState: {}, retests: { t: 0, list: [] }, feedback: { t: 0, list: [] },
-    nodeState: { t: 0, list: [] }, brainFeedback: { t: 0, list: [] } };
+    nodeState: { t: 0, list: [] }, brainFeedback: { t: 0, list: [] },
+    /* 赋能计划：导师/主管按需发起（液晶专题、工具软件、客户实战），
+       新人打卡完成 → 导师评估 → 月度复盘/能力证据引用。 */
+    enable: { t: 0, list: [] } };
 }
 function mergeList(L, R) {
   const m = {};
@@ -800,7 +803,7 @@ function mergeDoc(A, B) {
   o.plan = mergePlan(a.plan, b.plan);
   o.carriers = mergeCarriers(a.carriers, b.carriers);
   o.issues = mergeIssues(a.issues, b.issues);
-  ["drills", "kit", "cards", "quotes", "triggers", "checkins", "quiz", "deposits", "reveals", "retests", "feedback", "nodeState", "brainFeedback"].forEach(k => o[k] = mergeList(a[k], b[k]));
+  ["drills", "kit", "cards", "quotes", "triggers", "checkins", "quiz", "deposits", "reveals", "retests", "feedback", "nodeState", "brainFeedback", "enable"].forEach(k => o[k] = mergeList(a[k], b[k]));
   o.map = mergeChecks(a.map, b.map);
   o.fae = mergeMap(a.fae, b.fae);
   o.reviews = mergeMap(a.reviews, b.reviews);
@@ -815,7 +818,7 @@ function normDoc(r) {
   const o = { v: 5, t: r.t || 0 };
   o.sec = (r.sec && r.sec.h) ? r.sec : e.sec;
   ["meta", "people", "plan"].forEach(k => o[k] = (r[k] && typeof r[k] === "object" && !Array.isArray(r[k])) ? r[k] : e[k]);
-  ["carriers", "issues", "drills", "kit", "cards", "quotes", "triggers", "checkins", "quiz", "deposits", "reveals", "feedback", "nodeState", "brainFeedback"].forEach(k =>
+  ["carriers", "issues", "drills", "kit", "cards", "quotes", "triggers", "checkins", "quiz", "deposits", "reveals", "feedback", "nodeState", "brainFeedback", "enable"].forEach(k =>
     o[k] = (r[k] && Array.isArray(r[k].list)) ? r[k] : { t: (r[k] && r[k].t) || 0, list: [] });
   o.map = (r.map && Array.isArray(r.map.checks)) ? r.map : { t: 0, checks: [] };
   o.fae = (r.fae && r.fae.map && typeof r.fae.map === "object" && !Array.isArray(r.fae.map)) ? r.fae : { t: 0, map: {} };
@@ -1760,6 +1763,15 @@ function buildStaffDailyDigest(day, newbieIds, opts) {
       .filter(o => o.wh >= ESCALATE_H).sort((a, b) => b.wh - a.wh);
     const over3 = overList.filter(o => o.over >= 3);
     const newIssues = (S.issues || []).filter(x => x.who === u.id && bjKey(x.createdAt) === theDay).length;
+    /* 本周赋能计划：只看近 7 天有交集的计划，避免把历史计划算进日报 */
+    const plans = (((S.D || {}).enable || {}).list || []).filter(x => !x.del && x.who === u.id
+      && (!x.endAt || x.endAt >= dayAdd(theDay, -6)) && (!x.startAt || x.startAt <= theDay));
+    const planItems = plans.reduce((a, x) => a.concat((x.items || []).filter(i => i && !i.del)), []);
+    const planN = planItems.length, planDone = planItems.filter(i => i.done).length;
+    const planPending = plans.filter(x => {
+      const its = (x.items || []).filter(i => i && !i.del);
+      return its.length > 0 && its.every(i => i.done) && (Number(x.status) || 0) !== 2;
+    }).length;
     const drills = (S.drills || []).filter(x => x.who === u.id && bjKey(x.createdAt) === theDay).length;
     const bits = [];
     if (closedToday.length) bits.push(`闭环 ${closedToday.length} 项（${closedToday.slice(0, 2).map(v => v.text).join("、")}）`);
@@ -1780,7 +1792,7 @@ function buildStaffDailyDigest(day, newbieIds, opts) {
     return { u, today, openN: open.length, openBits, watch,
       closed24N: closed24.length, avgDays,
       reviewN: reviews.length, answerN: staffIssues.length, waitN: newbieIssues.length,
-      need: reviews.length + staffIssues.length, escalated, over3 };
+      need: reviews.length + staffIssues.length, escalated, over3, planN, planDone, planPending };
   });
   const sum = f => rows.reduce((n, r) => n + f(r), 0);
   const totalClosed = rows.reduce((n, r) => n + r.closed24N, 0);
@@ -1788,12 +1800,14 @@ function buildStaffDailyDigest(day, newbieIds, opts) {
      导师看自己名下每位新人的完整明细。 */
   /* 主管版：只讲「团队合计 + 已升级/严重超期，需要你拍板的人」，不讲每日明细，
      和导师版彻底分开，避免两个人收到几乎一样的两封。 */
+  const planT = rows.reduce((n, r) => n + r.planN, 0), planD = rows.reduce((n, r) => n + r.planDone, 0);
+  const planP = rows.reduce((n, r) => n + r.planPending, 0);
   if (o.lead) {
     const needRows = rows.filter(r => r.escalated.length || r.over3.length);
     const escN = rows.reduce((n, r) => n + r.escalated.length, 0), o3N = rows.reduce((n, r) => n + r.over3.length, 0);
     const leadHtml = `<p style="margin:0 0 8px;font-size:15px;font-weight:700;color:#0B3A63">${theDay} 团队进展（主管）</p>
    <div style="font-size:13px;color:#2C3E50">只列需要你介入的异常；每位新人的日常明细已发给各自导师。</div>
-   <div style="font-size:12.5px;color:#7C8896;margin:5px 0 2px">团队合计：未闭环 <b>${sum(r => r.openN)}</b> 项 · 今日闭环 <b>${totalClosed}</b> 项 · 已升级协助 <b>${escN}</b> 条 · 超期 ≥3 天 <b>${o3N}</b> 项</div>
+   <div style="font-size:12.5px;color:#7C8896;margin:5px 0 2px">团队合计：未闭环 <b>${sum(r => r.openN)}</b> 项 · 今日闭环 <b>${totalClosed}</b> 项 · 已升级协助 <b>${escN}</b> 条 · 超期 ≥3 天 <b>${o3N}</b> 项${planT ? ` · 本周赋能完成 <b>${planD}/${planT}</b> 项${planP ? ` · 待评估 <b>${planP}</b> 条` : ""}` : ""}</div>
    ${needRows.map(r => `<div style="border:1px solid #EAD9BC;background:#FBF1E1;border-radius:10px;padding:11px 13px;margin-top:9px">
      <div style="font-size:14px;font-weight:700;color:#17558F">${appLink("#tab=plan", r.u.name)}</div>
      ${r.escalated.length ? `<div style="margin-top:4px;font-size:12.8px;color:#8C2B1F">已升级协助 ${r.escalated.length} 条（最久已等 ${r.escalated[0].wh} 小时，直属导师未回复）：${r.escalated.slice(0, 2).map(e => appLink("#tab=assist&issue=" + e.x.id, String(e.x.text || "").replace(/^【[^】]*】/, "").slice(0, 26))).join("；")}</div>` : ""}
@@ -1813,6 +1827,7 @@ function buildStaffDailyDigest(day, newbieIds, opts) {
      <div style="margin-top:4px;font-size:12.8px;color:#2C3E50">${h(r.today)}</div>
      <div style="margin-top:3px;font-size:12.8px;color:${r.openN ? "#8C2B1F" : "#274A0F"}">未闭环：${r.openN ? `${r.openN} 项${r.openBits.length ? "（" + r.openBits.join("，") + "）" : ""}` : "无"}${r.closed24N ? `　·　近 24 小时闭环 ${r.closed24N} 项${r.avgDays != null ? `（平均 ${Math.round(r.avgDays * 10) / 10} 天）` : ""}` : ""}</div>
      ${r.watch.length ? `<div style="margin-top:3px;font-size:12.6px;color:#5C6772">先看：${r.watch.map(w => `${appLink(w.href, w.label)}（${h(w.note)}）`).join("；")}</div>` : ""}
+     ${r.planN ? `<div style="margin-top:3px;font-size:12.6px;color:${r.planPending ? "#7A4C12" : "#5C6772"}">本周赋能：${r.planDone}/${r.planN} 项${r.planPending ? ` · ${r.planPending} 条待你评估` : ""}</div>` : ""}
      <div style="margin-top:3px;font-size:12.6px;color:#7A4C12">需要你：${r.reviewN ? `${appLink("#tab=plan", "待验收 " + r.reviewN + " 项")}　` : ""}${r.answerN ? `${appLink("#tab=assist", "待答复 " + r.answerN + " 条")}　` : ""}${r.waitN ? `${appLink("#tab=assist", "等新人补充 " + r.waitN + " 条")}（已在本人待办，不占你的）` : ""}${!r.need && !r.waitN ? "暂无" : ""}</div>
    </div>`).join("") || `<div style="color:#3C6B1A;font-size:12.8px">${o.lead ? "今天没有需要介入的新人，按计划推进即可。" : "暂无新人账号"}</div>`}
    <p style="margin-top:10px;color:#5C6772;font-size:12px">口径：按北京时间自然日；未闭环 = 任务/项目未验收通过；闭环时长 = 从创建到验收通过的天数。等新人补充的协助不占你的待办；超过 8 小时仍未回复才升级主管。生成时间：${bjTime(now)}。</p>`;
@@ -4394,21 +4409,27 @@ const isStaffRole = me => !!me && ["admin", "lead", "mentor"].includes(me.role);
    导师/主管看答案走 /api/quiz/key，不影响任何现有功能。 */
 function docForClient(me, doc) {
   if (!doc || isStaffRole(me)) return doc;
+  const out = Object.assign({}, doc);
   const q = doc.quiz;
-  if (!q || !Array.isArray(q.list)) return doc;
-  const list = q.list.map(x => {
-    if (!x || x.who === me.id) return x;
-    const g = gradeQuizRec(x);
-    const y = Object.assign({}, x);
-    delete y.ansA; delete y.ansW; delete y.ansOk; delete y.answers; delete y.wrong;
-    /* 服务端已按修订层重算过成绩：补回 correct/total，保证他人看到的分数与报告口径一致 */
-    y.correct = g.correct; y.total = g.total;
-    return y;
-  });
-  const out = Object.assign({}, doc, { quiz: Object.assign({}, q, { list }) });
+  if (q && Array.isArray(q.list)) {
+    const list = q.list.map(x => {
+      if (!x || x.who === me.id) return x;
+      const g = gradeQuizRec(x);
+      const y = Object.assign({}, x);
+      delete y.ansA; delete y.ansW; delete y.ansOk; delete y.answers; delete y.wrong;
+      /* 服务端已按修订层重算过成绩：补回 correct/total，保证他人看到的分数与报告口径一致 */
+      y.correct = g.correct; y.total = g.total;
+      return y;
+    });
+    out.quiz = Object.assign({}, q, { list });
+  }
   /* 反馈只给自己看：新人之间不互相暴露吐槽内容；AI 反馈属于导师内部数据 */
   if (doc.feedback && Array.isArray(doc.feedback.list)) {
     out.feedback = { t: doc.feedback.t || 0, list: doc.feedback.list.filter(x => x && x.who === me.id) };
+  }
+  /* 赋能计划只给本人看：新人不需要拿到其他人的培训安排与评估 */
+  if (doc.enable && Array.isArray(doc.enable.list)) {
+    out.enable = { t: doc.enable.t || 0, list: doc.enable.list.filter(x => x && x.who === me.id) };
   }
   delete out.brainFeedback;
   return out;
