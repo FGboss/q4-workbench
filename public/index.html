@@ -440,6 +440,7 @@
   .t3foot{display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin-top:14px;
     border-top:1px solid rgba(255,255,255,.18);padding-top:12px;font-size:12.4px;opacity:.92}
   .t3foot .mini2{background:none;border:none;color:#fff;text-decoration:underline;font-size:12.4px;opacity:.9}
+  .t3more{font-size:12.2px;color:rgba(255,255,255,.78);margin-top:10px}
   .pbrief{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px 20px;margin-bottom:22px;box-shadow:var(--sh)}
   .pbrief .pbRow{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
   .pbrief .pbCol .k{font-size:11.8px;color:var(--ink3);letter-spacing:.4px;font-weight:700}
@@ -679,7 +680,7 @@
   <div id="tab-monitor" class="hide">
     <div class="pbrief" id="pbrief-monitor"></div>
     <section id="attnSec">
-      <h2>今天先处理这些 <span class="h">系统按「红灯优先 + 等了多久」自动排序；待验收可直接在这里通过或退回，不用逐个客户翻</span></h2>
+      <h2 id="attnTitle">今天先处理这些 <span class="h" id="attnHint">系统按「红灯优先 + 等了多久」自动排序；待验收可直接在这里通过或退回，不用逐个客户翻</span></h2>
       <div id="mQueue"></div>
     </section>
     <section id="recogSec">
@@ -984,7 +985,15 @@ function showApp(){document.getElementById("gate").classList.add("hide");documen
  document.getElementById("idWho").textContent=(WHO_NAME[WHO]||"—")+(rn&&rn!==(WHO_NAME[WHO]||"")?" · "+rn:"");
  document.getElementById("idLock").textContent=ONLINE?"在线 · 身份已锁定":"未登录";
  const lb=document.getElementById("linksBtn");lb.textContent=(ONLINE&&isAdmin())?"账号管理":"使用说明";lb.classList.remove("hide");
+ applyRoleTabs();
  render();}
+/* 新人把「④ 把控」显示成「④ 我的待办」，和首页/日报口径对齐；导师/主管保持“把控” */
+function applyRoleTabs(){
+ const b=document.querySelector('#tabs button[data-tab="monitor"]');if(!b)return;
+ const label=isNew()?"④ 我的待办":"④ 把控";
+ const t=b.firstChild;
+ if(t&&t.nodeType===3)t.nodeValue=label;else b.textContent=label;
+}
 
 /* 登录：账号 + 密码 */
 async function doLogin(username,password){
@@ -1689,7 +1698,45 @@ function attBadges(){
  }else{
   put("plan",attItems().filter(x=>x.type==="new_task").length);
   put("coach",attItems().filter(x=>x.type==="retest").length);
+  /* 新人导航角标 = 未闭环任务数，与导师日报「未闭环」完全一致 */
+  put("monitor",myOpenTaskN());
  }
+}
+/* 新人视角的待办：只取本人的，和首页/待办弹窗共用，避免把全组数据算进来 */
+const myAtt=()=>attItems().filter(x=>x.role==="newbie"&&x.who===WHO);
+/* 新人全部未闭环任务：与导师日报「未闭环」同一口径（含等待导师验收、延期待批） */
+function myOpenTasks(){
+ const out=[];
+ if(!DOC||!DOC.carriers||!DOC.carriers.list)return out;
+ ((DOC.carriers&&DOC.carriers.list)||[]).filter(c=>!c.del&&c.who===WHO).forEach(c=>{
+  (c.actions||[]).filter(a=>!a.del&&(a.st||0)!==2).forEach(a=>out.push({car:c,a}));
+ });
+ return out;
+}
+function myOpenTaskN(){return myOpenTasks().length;}
+/* 新人「我的未闭环任务」一行：直接对应导师日报里的未闭环口径 */
+function openTaskRow(t){
+ const c=t.car,a=t.a;
+ const dueMs=a.due?new Date(a.due+"T23:59:59+08:00").getTime():0;
+ const overdue=!!dueMs&&dueMs<Date.now();
+ const logs=(a.log||[]).filter(l=>!l.del&&l.at);
+ const lastAt=logs.length?logs[logs.length-1].at:(a.updatedAt||a.createdAt||0);
+ const days=lastAt?Math.max(0,Math.floor((Date.now()-lastAt)/86400e3)):0;
+ const dp=a.delay&&a.delay.status==="pending";
+ const st=dp?'<span class="tag open">延期待批</span>':(actCfmTag(a)||'<span class="tag blue">进行中</span>');
+ const bits=[];
+ if(overdue)bits.push('<span class="tag open">已超期</span>');
+ if(days>=3)bits.push('<span class="tag grey">停滞 '+days+' 天</span>');
+ if(dp&&a.delay.newDue)bits.push('<span class="small">申请延至 '+esc(a.delay.newDue)+'</span>');
+ return '<tr><td style="white-space:nowrap">'+esc(c.name)+'</td><td>'+esc(a.text)
+  +(bits.length?'<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">'+bits.join("")+'</div>':"")
+  +'</td><td>'+st+'</td><td class="small" style="white-space:nowrap">'+(a.due?esc(a.due):"—")+'</td>'
+  +'<td><button class="btn sm gh" data-qgo="task" data-qcar="'+esc(c.id)+'" data-qact="'+esc(a.id)+'">去任务</button></td></tr>';
+}
+function openTaskDays(t){
+ const a=t.a,logs=(a.log||[]).filter(l=>!l.del&&l.at);
+ const lastAt=logs.length?logs[logs.length-1].at:(a.updatedAt||a.createdAt||0);
+ return lastAt?Math.floor((Date.now()-lastAt)/86400e3):0;
 }
 /* 任务定位：直接打开对应客户 + 任务，不用自己翻 */
 function jumpRef(d){
@@ -1755,18 +1802,58 @@ function qRow(it){
 }
 function renderQueue(){
  const box=document.getElementById("mQueue");if(!box)return;
- if(!isStaff()){box.innerHTML="";return;}
- const its=attItems();
- if(!its.length){box.innerHTML='<div class="card pad"><div class="qEmpty">今天没有待验收、超期或待答复，按计划推进即可。</div></div>';return;}
- const head=its.filter(x=>x.type==="accept").slice(0,5);
- const rest=its.filter(x=>x.type!=="accept"&&x.type!=="new_task").slice(0,7);
- const c=(ATT&&ATT.counts)||{};
- box.innerHTML='<div class="card pad">'
-  +'<div class="muted" style="margin-bottom:10px">红灯 <b>'+(c.red||0)+'</b> · 今日新增 <b>'+(c.newToday||0)+'</b> · 今日已处理 <b>'+(c.resolvedToday||0)+'</b> · 待验收 <b>'+(c.accept||0)+'</b></div>'
-  +(head.length?'<div class="muted" style="font-weight:700;color:var(--ink2);margin-bottom:8px">待你验收 · '+head.length+'</div><div class="qWrap">'+head.map(qRow).join("")+'</div>':"")
-  +(rest.length?'<div class="muted" style="font-weight:700;color:var(--ink2);margin:'+(head.length?"16px":"0")+' 0 8px">其他需要处理 · '+rest.length+'</div><div class="qWrap">'+rest.map(qRow).join("")+'</div>':"")
-  +(its.length>head.length+rest.length?'<div class="muted" style="margin-top:10px;font-size:12.4px">还有 '+(its.length-head.length-rest.length)+' 项，按红灯优先依次处理</div>':"")
-  +'</div>';
+ const staff=isStaff();
+ const title=document.getElementById("attnTitle");
+ if(title){const t=title.firstChild;if(t&&t.nodeType===3)t.nodeValue=staff?"今天先处理这些":"我的待办";}
+ const hint=document.getElementById("attnHint");
+ if(hint)hint.innerHTML=staff
+  ?"系统按「红灯优先 + 等了多久」自动排序；待验收可直接在这里通过或退回，不用逐个客户翻"
+  :"先看「未闭环任务」；点「去任务」直达任务卡，处理完记得写进展。你的待办只统计本人。";
+ if(staff){
+  const its=attItems();
+  if(!its.length){box.innerHTML='<div class="card pad"><div class="qEmpty">今天没有待验收、超期或待答复，按计划推进即可。</div></div>';return;}
+  const head=its.filter(x=>x.type==="accept").slice(0,5);
+  const rest=its.filter(x=>x.type!=="accept"&&x.type!=="new_task").slice(0,7);
+  const c=(ATT&&ATT.counts)||{};
+  box.innerHTML='<div class="card pad">'
+   +'<div class="muted" style="margin-bottom:10px">红灯 <b>'+(c.red||0)+'</b> · 今日新增 <b>'+(c.newToday||0)+'</b> · 今日已处理 <b>'+(c.resolvedToday||0)+'</b> · 待验收 <b>'+(c.accept||0)+'</b></div>'
+   +(head.length?'<div class="muted" style="font-weight:700;color:var(--ink2);margin-bottom:8px">待你验收 · '+head.length+'</div><div class="qWrap">'+head.map(qRow).join("")+'</div>':"")
+   +(rest.length?'<div class="muted" style="font-weight:700;color:var(--ink2);margin:'+(head.length?"16px":"0")+' 0 8px">其他需要处理 · '+rest.length+'</div><div class="qWrap">'+rest.map(qRow).join("")+'</div>':"")
+   +(its.length>head.length+rest.length?'<div class="muted" style="margin-top:10px;font-size:12.4px">还有 '+(its.length-head.length-rest.length)+' 项，按红灯优先依次处理</div>':"")
+   +'</div>';
+  return;
+ }
+ /* 新人：先列出全部未闭环任务（与导师日报同口径），再列出其他提醒，避免同一件事出现两次 */
+ const open=myOpenTasks().sort((x,y)=>{
+  const rank=t=>{
+   const a=t.a,due=a.due?new Date(a.due+"T23:59:59+08:00").getTime():0;
+   const over=!!due&&due<Date.now();
+   return over?((a.st||0)===0?0:1):((a.st||0)===0?2:3);
+  };
+  return rank(x)-rank(y)||openTaskDays(y)-openTaskDays(x);
+ });
+ const rem=myAtt().filter(x=>x.type!=="stale"&&x.type!=="overdue");
+ if(!open.length&&!rem.length){
+  box.innerHTML='<div class="card pad"><div class="qEmpty">你名下暂时没有待办。有新任务、超期或停滞时会出现在这里。</div></div>';
+  return;
+ }
+ let html="";
+ if(open.length){
+  html+='<div class="card pad" style="margin-bottom:12px">'
+   +'<div class="row" style="justify-content:space-between;align-items:flex-start;gap:10px">'
+   +'<div><div style="font-size:15px;font-weight:700">我的未闭环任务 · '+open.length+'</div>'
+   +'<div class="muted" style="margin-top:4px">与导师日报「未闭环」同一口径，含等待导师验收、延期待批。</div></div>'
+   +'<button class="btn sm gh" data-act="tab:plan">去客户档案</button></div>'
+   +'<div class="table-wrap" style="margin-top:12px"><table style="min-width:620px"><thead><tr><th>客户</th><th>任务</th><th style="width:96px">状态</th><th style="width:92px">截止</th><th style="width:84px">操作</th></tr></thead><tbody>'
+   +open.map(openTaskRow).join("")+'</tbody></table></div></div>';
+ }
+ if(rem.length){
+  html+='<div class="card pad"><div class="muted" style="margin-bottom:10px">其他提醒 <b>'+rem.length+'</b> 项 · 红色 <b>'+rem.filter(x=>x.level==="red").length+'</b></div>'
+   +'<div class="qWrap">'+rem.slice(0,12).map(qRow).join("")+'</div>'
+   +(rem.length>12?'<div class="muted" style="margin-top:10px;font-size:12.4px">还有 '+(rem.length-12)+' 项提醒，按红灯优先处理</div>':'')
+   +'</div>';
+ }
+ box.innerHTML=html;
 }
 /* 「去验收 / 待办」弹窗：新人看自己的，导师看全组 */
 function openQueue(){
@@ -1947,10 +2034,11 @@ function renderHome(){
  const box=document.getElementById("homeBox");if(!box)return;
  if(TAB!=="plan"||!WHO){box.innerHTML="";return;}
  const t3=threeThings(),nm=WHO_NAME[WHO]||"";
+ const pendAll=isNew()?myAtt().length:0;
  let foot="";
  if(isNew()){
-  const st=ciStats(WHO),m=masteryOf(WHO),rq=reviewQueue(WHO),pend=attItems().length;
-  foot=`<span>待办 <b>${pend}</b> 件</span><span>连续打卡 <b>${st.streak}</b> 天</span><span>掌握度 <b>${m.pct}%</b>${gloss("mastery")}</span><span>今天该复习 <b>${rq.length}</b> 个</span>`;
+  const st=ciStats(WHO),m=masteryOf(WHO),rq=reviewQueue(WHO),openN=myOpenTaskN();
+  foot=`<span>未闭环任务 <b>${openN}</b></span><span>连续打卡 <b>${st.streak}</b> 天</span><span>掌握度 <b>${m.pct}%</b>${gloss("mastery")}</span><span>今天该复习 <b>${rq.length}</b> 个</span><button class="mini2" data-act="tab:monitor">查看全部待办 →</button>`;
   const ps=enScope().filter(x=>enProgress(x).done<enProgress(x).total&&(!x.endAt||x.endAt>=enDayAdd(enToday(),-14)));
   if(ps.length){const a=ps.reduce((n,x)=>n+enDoneN(x),0),b=ps.reduce((n,x)=>n+enTotalN(x),0);foot+=`<span>本周赋能 <b>${a}/${b}</b></span>`;}
  }else{
@@ -1993,6 +2081,7 @@ function renderHome(){
    <div class="t3grid">${t3.map(c=>`<div class="t3c"><div class="no">${esc(c.no)}</div>
      <div class="tt">${esc(c.tt)}</div><div class="dd">${esc(c.dd)}</div>
      <button class="${c.ghost?"ghost":""}" data-act="${esc(c.act)}">${esc(c.btn)}</button></div>`).join("")}</div>
+   ${isNew()&&pendAll>3?`<div class="t3more">首页只展示最紧急的 3 件；完整未闭环任务和提醒在「我的待办」。</div>`:""}
    <div class="t3foot">${foot}</div>
   </div>${fw}${eh}`;
 }
@@ -2049,7 +2138,7 @@ function renderBrief(){
 /* 3 分钟导览：讲清「从哪下手」，每一步都能点「看这里」直接跳过去 */
 const TOUR_STEPS=[
  {t:"① 先看首页「今天三件事」",d:"打开就告诉你今天只做哪 3 件，不用自己找活。",sel:"homeBox",tab:"plan"},
- {t:"② 五个页签是一条流程",d:"规划 → 协助 → 帮扶 → 把控 → 复盘。新人优先用前两个。",sel:"tabs",tab:"plan"},
+ {t:"② 五个页签是一条流程",d:"规划 → 协助 → 帮扶 → 把控 → 复盘。新人先用首页三件事；看全部待办时点第 ④ 个页签（新人显示为「我的待办」）。",sel:"tabs",tab:"plan"},
  {t:"③ 每页顶部有「三件套」",d:"我在哪 / 今天做什么 / 做到什么算完成，看不懂就先读这块。",sel:"pbrief-plan",tab:"plan"},
  {t:"④ 不懂的名词点 ⓘ",d:"任何名词旁的小 ⓘ 都能点开解释；也可以打开「名词解释」看全表。",sel:"homeBox",tab:"plan"},
  {t:"⑤ 任务标签告诉你轮到谁",d:"「等待导师验收 / 退回待改」看标签就知道该谁动了。",sel:"carrierBlk",tab:"plan"}
@@ -4235,6 +4324,7 @@ function loadRisk(){
  }).catch(()=>renderRisk()).then(()=>{RISK_BUSY=false;});
 }
 function renderMonitor(){
+ const rs=document.getElementById("recogSec");if(rs)rs.classList.toggle("hide",isNew());
  const S=stats();const ids=brainOrder(ppl());
  loadBrain(false);renderBrain();
  const card=(DOC.cards.list||[]).filter(x=>!x.del).length,q=(DOC.quotes.list||[]).filter(x=>!x.del).length;
