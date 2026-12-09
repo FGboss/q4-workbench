@@ -1704,7 +1704,7 @@ function attBadges(){
  if(isStaff()){
   put("plan",(ATT.counts&&ATT.counts.accept)||0);
   put("monitor",attItems().filter(x=>x.level==="red").length);
-  put("review",attItems().filter(x=>x.type==="monthly_review_mentor"||x.type==="monthly_review_lead"||x.type==="monthly_review_chase").length);
+  put("review",attItems().filter(x=>x.type==="monthly_review").length);
  }else{
   put("plan",attItems().filter(x=>x.type==="new_task").length);
   put("coach",attItems().filter(x=>x.type==="retest").length);
@@ -1806,7 +1806,7 @@ function qRow(it){
  if(it.type==="node_stuck"&&it.ref&&it.ref.nodeId) ops.push(`<button class="btn sm" data-qnode="${esc(it.ref.nodeId)}">看节点</button>`);
  const isRv=it.action==="review";
  const go=isRv?"review":it.action==="followups"?"carriers":it.type==="plan_unconfirmed"?"plan":it.action==="retest"||it.action==="learn"||it.action==="drill"?"coach":it.ref.kind==="issue"?"issue":"task";
- const goLab=isRv?(it.role==="newbie"?"去自评":(it.type==="monthly_review_chase"?"去催办":(it.type==="monthly_review_lead"?"去终评":"去复评"))):it.type==="drill_due"||it.type==="drill_trigger"?"登记演练":it.type==="issue_wait"?"去回复":it.type==="issue_reply"?"去补充":it.ref.kind==="issue"?"去处理":"去处理";
+ const goLab=isRv?(it.meta&&it.meta.part==="mentor"?"去写导师复盘":it.meta&&it.meta.part==="lead"?"去写主管复盘":"去自评"):it.type==="drill_due"||it.type==="drill_trigger"?"登记演练":it.type==="issue_wait"?"去回复":it.type==="issue_reply"?"去补充":it.ref.kind==="issue"?"去处理":"去处理";
  if(it.type!=="node_stuck")ops.push(`<button class="btn sm gh" data-qgo="${go}" data-qcar="${esc(it.ref.carrierId||"")}" data-qact="${esc(it.ref.actionId||"")}" data-qissue="${esc(it.ref.issueId||"")}" data-qmonth="${it.ref.month==null?"":esc(String(it.ref.month))}">${goLab}</button>`);
  if(isStaff())ops.push(`<button class="mini" data-qfb="${esc(it.type)}" title="这类提醒对我没用：连续标记后会降低同类排序">不准</button>`);
  /* 协助升级提示：导师看「还剩 X 小时升级主管」，主管看到的就是已升级的 */
@@ -2002,7 +2002,7 @@ function threeThings(){
   const rank=t=>pri[t]==null?50:pri[t];
   const desc=it=>{
    const r=it.ref||{};
-   if(it.type==="monthly_review")return{btn:"去自评",act:"tab:review"};
+   if(it.type==="monthly_review")return{btn:it.meta&&it.meta.part==="mentor"?"去写导师复盘":it.meta&&it.meta.part==="lead"?"去写主管复盘":"去自评",act:"tab:review"};
    if(it.type==="retest")return{btn:"去复练",act:"retest"};
    if(it.type==="plan_unconfirmed")return{btn:"去确认",act:"tab:plan"};
    if(it.type==="node_stuck"&&r.nodeId)return{btn:"看节点",act:"node:"+r.nodeId};
@@ -2033,9 +2033,9 @@ function threeThings(){
   out.push(red
    ?{no:"第 2 件",tt:`${red} 项红灯待处理`,dd:"超期 / 长期停滞 / 求助未答复，已按紧急度排好。",btn:"去处理",act:"risk"}
    :{no:"第 2 件",tt:"暂无红灯",dd:"没有超期、停滞或未答复的求助。",btn:"看待办",act:"queue",ghost:true});
-  const rvS=A.filter(x=>x.type==="monthly_review_mentor"||x.type==="monthly_review_lead"||x.type==="monthly_review_chase").length;
+  const rvS=A.filter(x=>x.type==="monthly_review").length;
   out.push(rvS
-   ?{no:"第 3 件",tt:`${rvS} 份月度复盘待你处理`,dd:"新人已提交自评，复评/终评后本月复盘才闭环。",btn:"去复盘",act:"tab:review"}
+   ?{no:"第 3 件",tt:`${rvS} 份月度复盘待你写`,dd:"三个角色各写各的，保存即生效；这里只统计你自己还没写的那部分。",btn:"去复盘",act:"tab:review"}
    : unconfirmed
    ?{no:"第 3 件",tt:`${unconfirmed} 份培养计划待确认`,dd:"新人还没确认计划，先让他们明确目标。",btn:"去规划",act:"tab:plan"}
    :{no:"第 3 件",tt:"计划都已确认",dd:"可以进入复盘与证据整理。",btn:"去复盘",act:"tab:review",ghost:true});
@@ -2069,8 +2069,8 @@ function renderHome(){
  }else{
   const rev=pendingReviews(),risk=riskTasks(),alerts=mapAlerts().length;
   foot=`<span>待验收 <b>${rev}</b></span><span>超期 / 停滞 <b>${risk}</b></span><span>里程碑预警 <b>${alerts}</b></span>`;
-  const rvS=attItems().filter(x=>x.type==="monthly_review_mentor"||x.type==="monthly_review_lead"||x.type==="monthly_review_chase").length;
-  if(rvS)foot+=`<button class="mini2" data-act="tab:review">复盘待处理 <b>${rvS}</b> →</button>`;
+  const rvS=attItems().filter(x=>x.type==="monthly_review").length;
+  if(rvS)foot+=`<button class="mini2" data-act="tab:review">复盘待你写 <b>${rvS}</b> →</button>`;
   const enP=enScope().filter(x=>enStatus(x).k===1).length;
   if(enP)foot+=`<span>待评估赋能 <b>${enP}</b></span>`;
  }
@@ -4062,8 +4062,12 @@ function radarScore(id,S0){
  const drAvg=dr.length?Math.round(dr.reduce((a,x)=>a+(((drillTotal(x)||{}).total)||0),0)/dr.length):0;
  const map=DOC.reviews.map||{};
  const mi=Math.max(0,Math.min(2,new Date(nowT()).getMonth()-9));
- let rv=null,rvM=-1;
- for(let m=mi;m>=0;m--){const c=map["m"+m+"."+id];if(c&&(c.status||0)>0){rv=c;rvM=m;break;}}
+ const rvN_of=c=>{const ev=!!(String(c.ev||"").trim()||(Array.isArray(c.evid)&&c.evid.length))||!!c.selfAt||(Number(c.status)||0)>=1||!!c.submittedAt;
+  const fb=!!String(c.fb||"").trim()||(Number(c.status)||0)>=2;
+  const cc=!!String(c.concl||"").trim()||(Number(c.status)||0)>=3;
+  return (ev?1:0)+(fb?1:0)+(cc?1:0);};
+ let rv=null,rvM=-1,rvN=0;
+ for(let m=mi;m>=0;m--){const c=map["m"+m+"."+id];const n=c?rvN_of(c):0;if(n>0){rv=c;rvM=m;rvN=n;break;}}
  const rt=map["tech."+id]||{};
  const taskN=p.tasks||0,doneN=p.doneTasks||0,nodes=p.nodes||0,acc=p.acc;
  const depN=p.deposit||0,starN=p.depositStar||0;
@@ -4074,7 +4078,7 @@ function radarScore(id,S0){
   iss.length?pct100(issClosed/iss.length*100):0,
   pct100(Math.min(1,depN/3)*70+(starN>0?30:0)),
   pct100(Math.min(1,dr.length/4)*60+drAvg*0.4),
-  rv?[0,45,75,100][rv.status||0]:0,
+  rv?[0,45,75,100][rvN]:0,
   rt.ok?(RATING_SCORE[rt.lv]||70):(rt.self?40:0)
  ];
  const raw=[
@@ -4084,7 +4088,7 @@ function radarScore(id,S0){
   iss.length?`闭环 ${issClosed}/${iss.length} 条`:"还没有问题记录",
   `${depN} 篇${starN?` · 加精 ${starN}`:""}`,
   dr.length?`近 30 天 ${dr.length} 次 · 均分 ${drAvg}`:"近 30 天无演练",
-  rvM>=0?`${RMONTH[rvM]||""} · ${["待自评","待导师复评","待主管终评","已完成"][rv.status||0]}`:"还没有复盘记录",
+  rvM>=0?`${RMONTH[rvM]||""} · 已完成 ${rvN}/3${rvN<3?`（还差 ${3-rvN} 个角色）`:""}${rvM===0?"（10 月不强制）":""}`:"还没有复盘记录",
   rt.ok?`已审批：${(RATING_LEVELS.find(x=>x[0]===rt.lv)||RATING_LEVELS[0])[1]}`:(rt.self?"自评已提交 · 待审批":"未自评")
  ];
  return {v,raw,avg:Math.round(v.reduce((a,b)=>a+b,0)/v.length),rt};
@@ -4468,7 +4472,11 @@ function renderMonitor(){
    const ss=d.map(x=>((drillTotal(x)||{}).total)||0).filter(Boolean);
    return {n:d.length,avg:ss.length?Math.round(ss.reduce((a,b)=>a+b,0)/ss.length):0};
   };
-  const rvStatus=m=>id=>{const c=(DOC.reviews.map||{})["m"+m+"."+id]||{};return (c.status||0)>=3?1:0;};
+  const rvStatus=m=>id=>{const c=(DOC.reviews.map||{})["m"+m+"."+id]||{};
+   const self=!!(String(c.ev||"").trim()||(Array.isArray(c.evid)&&c.evid.length))||!!c.selfAt||(Number(c.status)||0)>=1||!!c.submittedAt;
+   const fb=!!String(c.fb||"").trim()||(Number(c.status)||0)>=2;
+   const cc=!!String(c.concl||"").trim()||(Number(c.status)||0)>=3;
+   return self&&fb&&cc?1:0;};
   const MILE=[
    {k:"10 月末",due:"2026-10-31",items:id=>{
      const p=P(id),d=drill30(id);
@@ -4487,7 +4495,7 @@ function renderMonitor(){
       {t:"近 30 天演练 ≥ 4 次",got:d.n,need:4},
       {t:"演练均分 ≥ 78",got:d.avg,need:78},
       {t:"知识沉淀 ≥ 2 篇",got:p.deposit||0,need:2},
-      {t:"10 月复盘已完成",got:rvStatus(0)(id),need:1}];}},
+      {t:"10 月复盘（项目 10 月底启动，不强制）",got:1,need:0}];}},
    {k:"12 月终评",due:"2026-12-20",items:id=>{
      const p=P(id),rt=(DOC.reviews.map||{})["tech."+id]||{};
      return [{t:"客户档案 ≥ 5 份",got:p.carrier||0,need:5},
@@ -5004,34 +5012,39 @@ function rvSummary(id,m){
 }
 function renderReview(){
  const ids=ppl();
- const canFb=isMentor()||isLead()||isAdmin();
- const canCc=isLead()||isAdmin();
+ const canSelf=isNew()||isAdmin(), canFb=isMentor()||isAdmin(), canCc=isLead()||isAdmin();
+ const required=RV_M!==0;
  document.getElementById("rvTabs").innerHTML=RMONTH.map((mm,i)=>`<button class="chip ${RV_M===i?"k1":"b"}" data-rvm="${i}">${mm}</button>`).join("");
  document.querySelectorAll("[data-rvm]").forEach(b=>b.onclick=()=>{RV_M=+b.dataset.rvm;renderReview();});
  document.getElementById("rvList").innerHTML=ids.map(id=>{
-  const c=rvCell(RV_M,id),st=c.status||0,isNewM=mineP(id);
-  const stNames=["待新人自评","待导师复评","待主管终评","复盘完成"];
+  const c=rvCell(RV_M,id);
+  const evid=Array.isArray(c.evid)?c.evid:[];
+  const selfDone=!!(String(c.ev||"").trim()||evid.length)||!!c.selfAt||(Number(c.status)||0)>=1||!!c.submittedAt;
+  const mentorDone=!!String(c.fb||"").trim()||(Number(c.status)||0)>=2;
+  const leadDone=!!String(c.concl||"").trim()||(Number(c.status)||0)>=3;
+  const nDone=(selfDone?1:0)+(mentorDone?1:0)+(leadDone?1:0);
+  const isNewM=mineP(id);
   const evs=evidenceFor(id,RV_M),chosen=c.evid||[];
   const evHTML=evs.length?`<div class="evwrap" data-rvevbox="${id}.${RV_M}" style="margin-top:7px">${evs.map(e=>
-     `<label class="evchip"><input type="checkbox" data-rvevid="${id}.${RV_M}" value="${esc(e.label)}" ${chosen.indexOf(e.label)>=0?"checked":""} ${isNewM?"":"disabled"}><span>${esc(e.label)}</span></label>`).join("")}</div>`
+     `<label class="evchip"><input type="checkbox" data-rvevid="${id}.${RV_M}" value="${esc(e.label)}" ${chosen.indexOf(e.label)>=0?"checked":""} ${((isNewM||isAdmin())&&canSelf)?"":"disabled"}><span>${esc(e.label)}</span></label>`).join("")}</div>`
    :`<div class="muted" style="margin-top:6px;font-size:12.2px">还没有可引用的平台记录（客户档案 / 任务闭环 / 问题 / 演练 / 地图）。</div>`;
+  const chip=(ok,txt)=>`<span class="tag ${ok?"ok":"gy"}" style="margin-right:6px">${txt}${ok?" ✓":" 待写"}</span>`;
   return `<div class="card pad">
-   <div class="row" style="justify-content:space-between"><h3>${WHO_NAME[id]}</h3>
-     <span class="tag ${st===3?"ok":st===0?"gy":"wt"}">${stNames[st]}</span></div>
+   <div class="row" style="justify-content:space-between"><h3>${esc(WHO_NAME[id]||id)}</h3>
+     <div>${chip(selfDone,"新人自评")}${chip(mentorDone,"导师复盘")}${chip(leadDone,"主管复盘")}<span class="tag ${nDone===3?"ok":"wt"}">${required?`完成 ${nDone}/3`:"10 月不强制"}</span></div></div>
+   <div class="muted" style="margin-top:6px;font-size:12.2px">三个角色各自填写，顺序不限，保存即生效。${required?"":' 项目 10 月底启动，10 月复盘仅作历史参考，不强制。'}</div>
    <div class="muted" style="margin-top:8px;font-weight:700;color:var(--ink2)">① 新人自评</div>
-   <div class="muted" style="margin-top:4px;font-size:12.3px">${c.snap?esc(c.snap):rvSummary(id,RV_M)}${c.snap?'<span style="font-size:11.6px;color:var(--ink3)">（提交时快照，历史月份不再随数据变化）</span>':""}</div>
+   <div class="muted" style="margin-top:4px;font-size:12.3px">${c.snap?esc(c.snap):rvSummary(id,RV_M)}${c.snap?'<span style="font-size:11.6px;color:var(--ink3)">（首次保存时快照，历史月份不再随数据变化）</span>':""}</div>
    ${evHTML}
-   <textarea data-rvev="${id}.${RV_M}" rows="3" style="width:100%;min-height:74px;margin-top:7px;border:1px solid var(--line);border-radius:9px;padding:9px 11px;font-size:13px" ${isNewM?"":"readonly"} placeholder="补充勾选之外的说明：本月最有价值的进展 / 还差什么">${esc(c.ev||"")}</textarea>
-   <div class="muted" style="margin-top:10px;font-weight:700;color:var(--ink2)">② 导师复评（本月表现 + 下月 1–2 个改进点）</div>
+   <textarea data-rvev="${id}.${RV_M}" rows="3" style="width:100%;min-height:74px;margin-top:7px;border:1px solid var(--line);border-radius:9px;padding:9px 11px;font-size:13px" ${((isNewM||isAdmin())&&canSelf)?"":"readonly"} placeholder="补充勾选之外的说明：本月最有价值的进展 / 还差什么">${esc(c.ev||"")}</textarea>
+   ${((isNewM||isAdmin())&&canSelf)?`<div class="row" style="margin-top:6px"><button class="btn sm" data-rvsave="self" data-rvid="${id}">保存我的自评</button></div>`:""}
+   <div class="muted" style="margin-top:10px;font-weight:700;color:var(--ink2)">② 导师复盘（本月表现 + 下月 1–2 个改进点）</div>
    <textarea data-rvfb="${id}.${RV_M}" rows="3" style="width:100%;min-height:74px;margin-top:4px;border:1px solid var(--line);border-radius:9px;padding:9px 11px;font-size:13px" ${canFb?"":"readonly"} placeholder="导师填写">${esc(c.fb||"")}</textarea>
-   <div class="muted" style="margin-top:10px;font-weight:700;color:var(--ink2)">③ 主管终评</div>
+   ${canFb?`<div class="row" style="margin-top:6px"><button class="btn sm" data-rvsave="mentor" data-rvid="${id}">保存导师复盘</button></div>`:""}
+   <div class="muted" style="margin-top:10px;font-weight:700;color:var(--ink2)">③ 主管复盘</div>
    <textarea data-rvcc="${id}.${RV_M}" rows="2" style="width:100%;min-height:60px;margin-top:4px;border:1px solid var(--line);border-radius:9px;padding:9px 11px;font-size:13px" ${canCc?"":"readonly"} placeholder="主管结论">${esc(c.concl||"")}</textarea>
-   <div class="row" style="margin-top:9px">
-     ${isNewM&&st===0?`<button class="btn sm" data-rvgo="1.${id}">提交自评</button>`:""}
-     ${canFb&&st===1?`<button class="btn sm" data-rvgo="2.${id}">完成复评</button>`:""}
-     ${canCc&&st===2?`<button class="btn sm" data-rvgo="3.${id}">终评完成（闭环）</button>`:""}
-     <span class="muted" style="font-size:12.2px">${st===0?"等新人提交自评":st===1?"等导师复评":st===2?"等主管终评":"已完成，"+(c.concl?"主管已给结论":"主管已确认")}</span>
-   </div></div>`;}).join("");
+   ${canCc?`<div class="row" style="margin-top:6px"><button class="btn sm" data-rvsave="lead" data-rvid="${id}">保存主管复盘</button></div>`:""}
+  </div>`;}).join("");
  document.querySelectorAll("[data-rvev]").forEach(t=>t.onchange=()=>{const [id,m]=t.dataset.rvev.split(".");setCell(+m,id,{ev:t.value});touch();});
  document.querySelectorAll("[data-rvfb]").forEach(t=>t.onchange=()=>{const [id,m]=t.dataset.rvfb.split(".");setCell(+m,id,{fb:t.value});touch();});
  document.querySelectorAll("[data-rvcc]").forEach(t=>t.onchange=()=>{const [id,m]=t.dataset.rvcc.split(".");setCell(+m,id,{concl:t.value});touch();});
@@ -5041,14 +5054,20 @@ function renderReview(){
   const arr=box?Array.from(box.querySelectorAll("input:checked")).map(x=>x.value):[];
   setCell(+m,id,{evid:arr});touch();
  });
- document.querySelectorAll("[data-rvgo]").forEach(b=>b.onclick=()=>{
-  const [s,id]=b.dataset.rvgo.split(".");
-  if(+s===1){
-   const cell=rvCell(RV_M,id);
-   if(!(String(cell.ev||"").trim()||(cell.evid||[]).length)){alert("请先写自评或勾选本月依据，再提交自评。");return;}
-   /* 提交时冻结当月依据：之后补录数据不改写已提交月份 */
-   setCell(RV_M,id,{status:1,submittedAt:nowT(),snap:rvSummary(id,RV_M)});
-  }else setCell(RV_M,id,{status:+s});
+ document.querySelectorAll("[data-rvsave]").forEach(b=>b.onclick=()=>{
+  const part=b.dataset.rvsave,id=b.dataset.rvid;
+  const cell=rvCell(RV_M,id);
+  const snap=cell.snap||rvSummary(id,RV_M);
+  if(part==="self"){
+   if(!(String(cell.ev||"").trim()||(cell.evid||[]).length)){alert("请先写自评或勾选本月依据，再保存。");return;}
+   setCell(RV_M,id,{selfAt:nowT(),snap,snapAt:cell.snapAt||nowT()});
+  }else if(part==="mentor"){
+   if(!String(cell.fb||"").trim()){alert("请先写导师复盘，再保存。");return;}
+   setCell(RV_M,id,{fbAt:nowT(),snap,snapAt:cell.snapAt||nowT()});
+  }else{
+   if(!String(cell.concl||"").trim()){alert("请先写主管复盘，再保存。");return;}
+   setCell(RV_M,id,{conclAt:nowT(),snap,snapAt:cell.snapAt||nowT()});
+  }
   touch();render();});
  renderFae();renderFinal();
 }

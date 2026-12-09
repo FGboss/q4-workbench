@@ -1677,7 +1677,7 @@ function buildNewbieDaily(u, day, S0) {
   const todayIssues = (S.issues || []).filter(x => x.who === u.id && bjKey(x.createdAt) === dayKey);
   const drillsToday = (S.drills || []).filter(x => x.who === u.id && bjKey(x.createdAt) === dayKey).length;
   const mrv = monthlyReviewFor(u.id);
-  if (mrv && mrv.status === 0) steps.unshift(`完成 ${mrv.label} 复盘自评（约 1 小时，写完提交后导师才能复评）`);
+  if (mrv && mrv.required && !mrv.selfDone) steps.unshift(`完成 ${mrv.label} 复盘自评（约 1 小时，保存即生效，不用等导师/主管）`);
 
   /* 今日一句话：把当天最有信息量的数字/名称拼出来 */
   const bits = [];
@@ -1700,7 +1700,7 @@ function buildNewbieDaily(u, day, S0) {
     ${row("客户档案", newCars.length ? `新建：${newCars.map(c => h(c.name)).slice(0, 5).join("、")}` : (touchedCars.length ? `更新：${touchedCars.map(c => h(c.name)).slice(0, 5).join("、")}` : "今日无客户档案变更"))}
     ${row("问题 / 求助", todayIssues.length ? `新增 ${todayIssues.length} 条：${todayIssues.slice(0, 2).map(x => h(String(x.text || "").slice(0, 30))).join("；")}` : "今日无新问题")}
     ${row("演练 / 自查 / 沉淀", `演练今日 ${drillsToday} 次（近 14 天 ${s.dr14} 次）· 自查 ${s.revealsIn} 条 · 沉淀 ${s.depositsIn} 篇`)}
-    ${row("月度复盘", mrv ? `${h(mrv.label)} · ${REVIEW_ST_TEXT[mrv.status] || "待新人自评"}${mrv.status === 0 ? "（在「复盘」页完成自评）" : ""}` : "暂无")}
+    ${row("月度复盘", mrv ? `${h(mrv.label)} · ${h(reviewStatusText(mrv))}${mrv.required && !mrv.selfDone ? "（在「复盘」页完成自评）" : ""}` : "暂无")}
   </table>`;
 
   const blockItems = [];
@@ -1734,7 +1734,8 @@ function buildNewbieDaily(u, day, S0) {
    月度复盘只针对上一个自然月（12 月复盘 11 月）；只覆盖 Q4 的 10/11/12 月，
    其他月份返回 null，不生成复盘待办，避免跨季度乱提醒。 */
 const REVIEW_MONTHS = ["10 月", "11 月", "12 月"];
-const REVIEW_ST_TEXT = ["待新人自评", "待导师复评", "待主管终评", "已完成"];
+/* 月度复盘不再用线性状态机：新人自评 / 导师复盘 / 主管复盘各自独立，
+   谁写了算谁完成，不设先后顺序；旧 status/submittedAt 只做兼容兜底。 */
 function reviewTargetMonth(now) {
   const d = new Date((now || Date.now()) + 8 * 3600e3);
   const bm = d.getUTCMonth();
@@ -1745,12 +1746,30 @@ function reviewTargetMonth(now) {
   return { m: idx, label: REVIEW_MONTHS[idx], year, month: pm,
     since: Date.UTC(year, pm + 1, 1) - 8 * 3600e3 };
 }
+/* 一条复盘记录拆成三部分，各自判断是否已写 */
+function reviewParts(c) {
+  c = c || {};
+  const evid = Array.isArray(c.evid) ? c.evid : [];
+  const selfDone = !!(String(c.ev || "").trim() || evid.length) || !!c.selfAt
+    || (Number(c.status) || 0) >= 1 || !!c.submittedAt;
+  const mentorDone = !!String(c.fb || "").trim() || (Number(c.status) || 0) >= 2;
+  const leadDone = !!String(c.concl || "").trim() || (Number(c.status) || 0) >= 3;
+  return { selfDone, mentorDone, leadDone, done: selfDone && mentorDone && leadDone };
+}
+function reviewStatusText(r) {
+  if (!r) return "暂无";
+  if (!r.required) return `${r.label}不强制（项目 10 月底启动）`;
+  return `新人自评 ${r.selfDone ? "✓" : "待写"} · 导师复盘 ${r.mentorDone ? "✓" : "待写"} · 主管复盘 ${r.leadDone ? "✓" : "待写"}`;
+}
 function monthlyReviewFor(id, now) {
   const t = reviewTargetMonth(now);
   if (!t) return null;
   const c = ((DOC && DOC.reviews && DOC.reviews.map) || {})["m" + t.m + "." + id] || {};
-  return { m: t.m, label: t.label, status: Number(c.status) || 0,
-    since: Math.max(t.since, toMs(c.submittedAt) || 0), snap: c.snap || "" };
+  return Object.assign({
+    m: t.m, label: t.label, required: t.m !== 0, since: t.since,
+    snap: c.snap || "", snapAt: c.snapAt || 0,
+    selfAt: c.selfAt || c.submittedAt || 0, fbAt: c.fbAt || 0, conclAt: c.conclAt || 0,
+  }, reviewParts(c));
 }
 /* 每月 10 日后还没完成，复盘待办升红 */
 function reviewLate(now) {
@@ -1844,7 +1863,8 @@ function buildStaffDailyDigest(day, newbieIds, opts) {
      ${r.escalated.length ? `<div style="margin-top:4px;font-size:12.8px;color:#8C2B1F">已升级协助 ${r.escalated.length} 条（最久已等 ${r.escalated[0].wh} 小时，直属导师未回复）：${r.escalated.slice(0, 2).map(e => appLink("#tab=assist&issue=" + e.x.id, String(e.x.text || "").replace(/^【[^】]*】/, "").slice(0, 26))).join("；")}</div>` : ""}
      ${r.over3.length ? `<div style="margin-top:3px;font-size:12.8px;color:#7A4C12">超期 ≥3 天任务 ${r.over3.length} 项${r.over3[0] ? `（最久 ${r.over3[0].over} 天）` : ""}</div>` : ""}
    </div>`).join("") || '<div style="color:#3C6B1A;font-size:12.8px">今天没有需要主管介入的事项，按计划推进即可。</div>'}
-   <div style="margin-top:9px;font-size:12.6px;color:#5C6772">每人概览：${rows.map(r => `${appLink("#tab=plan", r.u.name)} 未闭环 ${r.openN} / 今日闭环 ${r.closed24N}${r.mrv ? ` / 复盘 ${REVIEW_ST_TEXT[r.mrv.status] || "待自评"}` : ""}`).join("　·　") || "暂无新人账号"}</div>
+   <div style="margin-top:9px;font-size:12.6px;color:#5C6772">每人概览：${rows.map(r => `${appLink("#tab=plan", r.u.name)} 未闭环 ${r.openN} / 今日闭环 ${r.closed24N}${r.mrv ? ` / 复盘 ${r.mrv.required ? `${r.mrv.selfDone ? "自评✓" : "自评待"}·${r.mrv.mentorDone ? "导师✓" : "导师待"}·${r.mrv.leadDone ? "主管✓" : "主管待"}` : "不强制"}` : ""}`).join("　·　") || "暂无新人账号"}</div>
+   ${rows.filter(r => r.mrv && r.mrv.required && !r.mrv.leadDone).length ? `<div style="margin-top:6px;font-size:12.6px;color:#8C2B1F">你需要写的主管复盘：${rows.filter(r => r.mrv && r.mrv.required && !r.mrv.leadDone).map(r => appLink("#tab=review&rv=" + r.mrv.m, r.u.name + " " + r.mrv.label)).join("、")}</div>` : ""}
    <p style="margin-top:10px;color:#5C6772;font-size:12px">口径：未闭环 = 任务/项目未验收通过；已升级协助 = 直属导师超过 ${ESCALATE_H} 小时未回复、按规则移交主管的协助。每月与每周趋势见周报。生成时间：${bjTime(now)}。</p>`;
     return { html: leadHtml, red: needRows.length, rows };
   }
@@ -1859,8 +1879,8 @@ function buildStaffDailyDigest(day, newbieIds, opts) {
      <div style="margin-top:3px;font-size:12.8px;color:${r.openN ? "#8C2B1F" : "#274A0F"}">未闭环：${r.openN ? `${r.openN} 项${r.openBits.length ? "（" + r.openBits.join("，") + "）" : ""}` : "无"}${r.closed24N ? `　·　近 24 小时闭环 ${r.closed24N} 项${r.avgDays != null ? `（平均 ${Math.round(r.avgDays * 10) / 10} 天）` : ""}` : ""}</div>
      ${r.watch.length ? `<div style="margin-top:3px;font-size:12.6px;color:#5C6772">先看：${r.watch.map(w => `${appLink(w.href, w.label)}（${h(w.note)}）`).join("；")}</div>` : ""}
      ${r.planN ? `<div style="margin-top:3px;font-size:12.6px;color:${r.planPending ? "#7A4C12" : "#5C6772"}">本周赋能：${r.planDone}/${r.planN} 项${r.planPending ? ` · ${r.planPending} 条待你评估` : ""}</div>` : ""}
-     ${r.mrv ? `<div style="margin-top:3px;font-size:12.6px;color:${r.mrv.status ? "#7A4C12" : "#8C2B1F"}">月度复盘（${h(r.mrv.label)}）：${REVIEW_ST_TEXT[r.mrv.status] || "待新人自评"}${r.mrv.status === 0 ? " · 可在「复盘」页催办" : ""}</div>` : ""}
-     <div style="margin-top:3px;font-size:12.6px;color:#7A4C12">需要你：${r.reviewN ? `${appLink("#tab=plan", "待验收 " + r.reviewN + " 项")}　` : ""}${r.answerN ? `${appLink("#tab=assist", "待答复 " + r.answerN + " 条")}　` : ""}${r.waitN ? `${appLink("#tab=assist", "等新人补充 " + r.waitN + " 条")}（已在本人待办，不占你的）` : ""}${!r.need && !r.waitN ? "暂无" : ""}</div>
+     ${r.mrv ? `<div style="margin-top:3px;font-size:12.6px;color:${r.mrv.required && !r.mrv.mentorDone ? "#8C2B1F" : "#7A4C12"}">月度复盘（${h(r.mrv.label)}）：${h(reviewStatusText(r.mrv))}</div>` : ""}
+     <div style="margin-top:3px;font-size:12.6px;color:#7A4C12">需要你：${r.mrv && r.mrv.required && !r.mrv.mentorDone ? `${appLink("#tab=review&rv=" + r.mrv.m, "写 " + r.u.name + " 的导师复盘")}　` : ""}${r.reviewN ? `${appLink("#tab=plan", "待验收 " + r.reviewN + " 项")}　` : ""}${r.answerN ? `${appLink("#tab=assist", "待答复 " + r.answerN + " 条")}　` : ""}${r.waitN ? `${appLink("#tab=assist", "等新人补充 " + r.waitN + " 条")}（已在本人待办，不占你的）` : ""}${!(r.mrv && r.mrv.required && !r.mrv.mentorDone) && !r.need && !r.waitN ? "暂无" : ""}</div>
    </div>`).join("") || `<div style="color:#3C6B1A;font-size:12.8px">${o.lead ? "今天没有需要介入的新人，按计划推进即可。" : "暂无新人账号"}</div>`}
    <p style="margin-top:10px;color:#5C6772;font-size:12px">口径：按北京时间自然日；未闭环 = 任务/项目未验收通过；闭环时长 = 从创建到验收通过的天数。等新人补充的协助不占你的待办；超过 8 小时仍未回复才升级主管。生成时间：${bjTime(now)}。</p>`;
   return { html, red: rows.filter(r => r.openN && r.openBits.length).length, rows };
@@ -1949,7 +1969,7 @@ function buildDailyReport(day, opts) {
       ${r2("客户档案", x.newCars.length ? `新建 ${x.newCars.length} 个：${x.newCars.slice(0, 6).map(c => h(c.name)).join("、")}${x.newCars.length > 6 ? " 等" : ""}${x.touchedCars.length ? `<br>跟进 ${x.touchedCars.length} 个：${x.touchedCars.slice(0, 6).map(c => h(c.name)).join("、")}` : ""}` : (x.touchedCars.length ? `跟进 ${x.touchedCars.length} 个：${x.touchedCars.slice(0, 6).map(c => h(c.name)).join("、")}` : "今日无客户档案变更"))}
       ${r2("问题 / 求助", x.todayIssues.length ? `新增 ${x.todayIssues.length} 条：${x.todayIssues.slice(0, 2).map(q => h(String(q.text || "").slice(0, 28))).join("；")}` : "今日无新问题")}
       ${r2("演练/自查/沉淀", `演练今日 ${x.drillsToday} 次（近 14 天 ${x.s.dr14} 次）· 自查 ${x.s.revealsIn} 条 · 沉淀 ${x.s.depositsIn} 篇`)}
-      ${r2("月度复盘", x.mrv ? `${h(x.mrv.label)} · ${REVIEW_ST_TEXT[x.mrv.status] || "待新人自评"}${x.mrv.status === 0 ? "（可在「复盘」页催办）" : ""}` : "暂无")}
+      ${r2("月度复盘", x.mrv ? `${h(x.mrv.label)} · ${h(reviewStatusText(x.mrv))}` : "暂无")}
     </table>`;
     const blockBits = [];
     x.blocked.forEach(v => {
@@ -2103,7 +2123,7 @@ function buildWeeklyReport(day, opts) {
       <div style="margin-top:6px;font-size:12.8px;color:#2C3E50"><b>${rl}成果：</b>${ach.length ? ach.slice(0, 4).map(h).join("；") : "无闭环，学习/业务动作较少"}</div>
       <div style="margin-top:4px;font-size:12.5px;color:#5C6772"><b>与上周对比：</b>活跃天数 ${x.s.activeDays} 天 ${arrow(x.s.activeDays, x.p.activeDays)}　·　通关 ${x.s.nodesNew} 个 ${arrow(x.s.nodesNew, x.p.nodesNew)}　·　小测 ${x.s.quizAcc != null ? x.s.quizAcc + "%" : "—"} ${arrow(x.s.quizAcc, x.p.quizAcc)}　·　闭环 ${x.doneIn.length} 项</div>
       ${x.en.total ? `<div style="margin-top:4px;font-size:12.8px;color:${x.en.pending ? "#7A4C12" : "#1A5276"}"><b>本周赋能：</b>${x.en.done}/${x.en.total} 项${x.en.pending ? ` · ${x.en.pending} 条已完成待你评估` : ""}${x.en.list.length ? `（${x.en.list.slice(0, 2).map(p => h(p.title || "未命名")).join("、")}${x.en.list.length > 2 ? " 等" : ""}）` : ""}</div>` : ""}
-      ${x.mrv ? `<div style="margin-top:4px;font-size:12.8px;color:${x.mrv.status ? "#7A4C12" : "#8C2B1F"}"><b>月度复盘（${h(x.mrv.label)}）：</b>${REVIEW_ST_TEXT[x.mrv.status] || "待新人自评"}${x.mrv.status === 0 ? " · 周报发出后可在「复盘」页催办" : ""}</div>` : ""}
+      ${x.mrv ? `<div style="margin-top:4px;font-size:12.8px;color:${x.mrv.required && (!x.mrv.selfDone || !x.mrv.mentorDone || !x.mrv.leadDone) ? "#8C2B1F" : "#7A4C12"}"><b>月度复盘（${h(x.mrv.label)}）：</b>${h(reviewStatusText(x.mrv))}</div>` : ""}
       ${(x.risk.red.concat(x.risk.yellow)).length ? `<div style="margin-top:4px;font-size:12.8px;color:#8C2B1F"><b>风险：</b>${x.risk.red.concat(x.risk.yellow).slice(0, 3).map(h).join("；")}</div>` : ""}
       <div style="margin-top:4px;font-size:12.8px;color:#1A5276"><b>下周重点：</b>${x.steps.map(h).join("；")}</div>
       <div style="margin-top:4px;font-size:12.8px;color:#7A4C12"><b>建议我做什么：</b>${mentorAct.slice(0, 2).map(h).join("；")}</div>
@@ -2137,7 +2157,11 @@ function buildWeeklyReport(day, opts) {
   if (rows.some(x => x.risk.reviews.length)) weekActions.push("把待验收清零，验收意见写清「差什么、怎么改」");
   if (rows.some(x => x.en.pending)) weekActions.push("把已完成的赋能计划评估掉，写清掌握程度与下一步练法");
   if (rows.some(x => x.s.dr14 === 0)) weekActions.push("安排下周演练排期，至少每人 1 次");
-  if (rows.some(x => x.mrv && x.mrv.status === 0)) weekActions.push(`催办 ${rows.filter(x => x.mrv && x.mrv.status === 0).map(x => x.u.name).join("、")} 完成月度复盘自评`);
+  const rvRows = rows.filter(x => x.mrv && x.mrv.required);
+  const rvSelf = rvRows.filter(x => !x.mrv.selfDone).length;
+  const rvMentor = rvRows.filter(x => !x.mrv.mentorDone).length;
+  const rvLead = rvRows.filter(x => !x.mrv.leadDone).length;
+  if (rvSelf || rvMentor || rvLead) weekActions.push(`月度复盘：新人自评待写 ${rvSelf} 人 · 导师复盘待写 ${rvMentor} 人 · 主管复盘待写 ${rvLead} 人`);
   if (noTask.length || noNext.length) weekActions.push("带着新人把「有档案无任务」「无下次跟进」的客户补齐下一步");
   if (!weekActions.length) weekActions.push("保持每周复盘节奏，提前锁定下周 3 件事");
 
@@ -2181,7 +2205,7 @@ function buildNewbieWeekly(u, day, S0) {
   const touchedCars = S.carriers.filter(c => c.who === u.id && inRange(c.updatedAt) && !inRange(c.createdAt));
   const en = weeklyEnableStats(u.id, S, range);
   const mrv = monthlyReviewFor(u.id);
-  if (mrv && mrv.status === 0) steps.unshift(`完成 ${mrv.label} 复盘自评并提交（导师复评后才能闭环）`);
+  if (mrv && mrv.required && !mrv.selfDone) steps.unshift(`完成 ${mrv.label} 复盘自评并保存（保存即生效，不用等导师/主管）`);
   const enLines = en.list.map(x => {
     const its = (x.items || []).filter(i => i && !i.del);
     const d = its.filter(i => i.done).length;
@@ -2241,8 +2265,8 @@ function buildNewbieWeekly(u, day, S0) {
       `<div style="font-size:12.8px;color:#2C3E50">导师/主管本周为你安排 ${en.list.length} 项专题，完成 <b>${en.done}/${en.total}</b> 项${en.pending ? `，其中 ${en.pending} 条已完成待导师评估` : ""}。</div>
        ${enLines.length ? ul(enLines) : ""}`, en.pending ? "yellow" : "green") : ""}
     ${mrv ? mailBox(`月度复盘（${h(mrv.label)}）`,
-      `<div style="font-size:12.8px;color:${mrv.status ? "#7A4C12" : "#2C3E50"}">${REVIEW_ST_TEXT[mrv.status] || "待新人自评"}${mrv.status === 0 ? "：下周请在「复盘」页完成自评并提交，导师才能复评。" : ""}</div>`,
-      mrv.status === 0 ? "yellow" : "green") : ""}
+      `<div style="font-size:12.8px;color:${mrv.required && !mrv.selfDone ? "#8C2B1F" : "#2C3E50"}">${h(reviewStatusText(mrv))}${mrv.required && !mrv.selfDone ? "：下周请在「复盘」页完成自评并保存，保存即生效。" : ""}</div>`,
+      mrv.required && !mrv.selfDone ? "yellow" : "green") : ""}
     ${mailBox("与上周对比", `<table style="border-collapse:collapse;width:100%;font-size:12.5px;margin-top:4px"><tr style="text-align:left"><td style="padding:5px 8px;color:#7C8896">指标</td><td style="padding:5px 8px;color:#7C8896">本周</td><td style="padding:5px 8px;color:#7C8896">上周同期</td></tr>${cmp}</table>`, "yellow")}
     ${mailBox("本周卡点与应对", blockHtml, blockItems.length ? "red" : "green")}
     ${mailBox(stepTitle, `<ol style="margin:5px 0 0 18px;padding:0;font-size:13px;color:#1A5276">${steps.map(t => `<li>${h(t)}</li>`).join("")}</ol>`, "yellow")}
@@ -3019,7 +3043,8 @@ function sanitizeNewbieEnable(incoming, me) {
 }
 
 /* 新人保存整份文档时，只允许写自己的月度自评：
-   · ev / evid 可改；status 只能 0→1；复评(fb)、终评(concl)、他人记录一律以服务器为准；
+   · ev / evid 可随时改，不再受「先提交」状态限制；fb / concl / 他人记录一律以服务器为准；
+   · 第一次有人保存时冻结当月依据快照，之后不覆盖；
    · tech.<id> 只允许改 self / selfAt（技术评级自评），审批结果不动。 */
 function sanitizeNewbieReviews(incoming, me) {
   const oldMap = (DOC && DOC.reviews && DOC.reviews.map && typeof DOC.reviews.map === "object") ? DOC.reviews.map : {};
@@ -3030,7 +3055,6 @@ function sanitizeNewbieReviews(incoming, me) {
     if (k.split(".")[1] !== me.id) return;                 // 不改别人的记录
     const old = oldMap[k] || {};
     const n = inMap[k] || {};
-    const oldSt = Number(old.status) || 0;
 
     if (k.indexOf("tech.") === 0) {
       const selfChanged = typeof n.self === "string" && n.self !== (old.self || "");
@@ -3043,24 +3067,51 @@ function sanitizeNewbieReviews(incoming, me) {
       return;
     }
 
-    /* 自评文字与证据只在「待自评」阶段可改；提交后锁定，避免复评后被改写 */
     const evIn = typeof n.ev === "string" ? n.ev.slice(0, 4000) : null;
     const evidIn = Array.isArray(n.evid) ? n.evid.filter(x => typeof x === "string").slice(0, 40) : null;
-    const evChanged = oldSt === 0 && ((evIn != null && evIn !== (old.ev || ""))
-      || (evidIn != null && JSON.stringify(evidIn) !== JSON.stringify(old.evid || [])));
-    const submit = oldSt === 0 && (Number(n.status) || 0) === 1;
-    if (!evChanged && !submit) return;                     // 没有实际改动：保留服务器原记录与时间戳
+    const evChanged = (evIn != null && evIn !== (old.ev || ""))
+      || (evidIn != null && JSON.stringify(evidIn) !== JSON.stringify(old.evid || []));
+    const snapIn = typeof n.snap === "string" ? n.snap.slice(0, 600) : "";
+    const needSnap = !old.snap && !!snapIn;
+    if (!evChanged && !needSnap) return;                   // 没有实际改动：保留原记录与时间戳
 
     const next = Object.assign({}, old);
     if (evChanged) {
       next.ev = evIn != null ? evIn : (old.ev || "");
       next.evid = evidIn != null ? evidIn : (old.evid || []);
+      next.selfAt = Date.now();
     }
-    if (submit) {
-      next.status = 1;
-      next.submittedAt = Date.now();
-      next.snap = typeof n.snap === "string" ? n.snap.slice(0, 600) : (old.snap || "");
-    }
+    if (needSnap) { next.snap = snapIn; next.snapAt = Date.now(); }
+    next.t = Math.max(Number(old.t) || 0, Number(n.t) || 0, Date.now());
+    out[k] = next;
+  });
+  incoming.reviews = { t: Math.max(Number(incoming.reviews && incoming.reviews.t) || 0, Date.now()), map: out };
+  return incoming;
+}
+
+/* 导师 / 主管保存时按字段归属合并，避免互相覆盖：
+   导师只写 fb / fbAt，主管只写 concl / conclAt；新人的自评与对方的内容一律保留服务器值。 */
+function sanitizeStaffReviews(incoming, me) {
+  const oldMap = (DOC && DOC.reviews && DOC.reviews.map && typeof DOC.reviews.map === "object") ? DOC.reviews.map : {};
+  const inMap = (incoming && incoming.reviews && incoming.reviews.map && typeof incoming.reviews.map === "object") ? incoming.reviews.map : {};
+  const out = {};
+  Object.keys(oldMap).forEach(k => { out[k] = oldMap[k]; });
+  const isMentor = me.role === "mentor";
+  const field = isMentor ? "fb" : "concl";
+  const atField = isMentor ? "fbAt" : "conclAt";
+  Object.keys(inMap).forEach(k => {
+    if (!/^m[0-2]\./.test(k)) { out[k] = inMap[k]; return; }   // tech.* 等技术评级保持原有行为
+    const old = oldMap[k] || {};
+    const n = inMap[k] || {};
+    const val = typeof n[field] === "string" ? n[field].slice(0, 4000) : null;
+    const changed = val != null && val !== (old[field] || "");
+    const snapIn = typeof n.snap === "string" ? n.snap.slice(0, 600) : "";
+    const needSnap = !old.snap && !!snapIn;
+    if (!changed && !needSnap) return;
+
+    const next = Object.assign({}, old);
+    if (changed) { next[field] = val; next[atField] = Date.now(); }
+    if (needSnap) { next.snap = snapIn; next.snapAt = Date.now(); }
     next.t = Math.max(Number(old.t) || 0, Number(n.t) || 0, Date.now());
     out[k] = next;
   });
@@ -3073,6 +3124,7 @@ app.post("/api/save", async (req, res) => {
   if (!me) return res.status(401).json({ ok: false, msg: "未登录或会话失效" });
   const incoming = normDoc(req.body && req.body.doc);
   if (me.role === "newbie") { sanitizeNewbieEnable(incoming, me); sanitizeNewbieReviews(incoming, me); }
+  else if (me.role === "mentor" || me.role === "lead") sanitizeStaffReviews(incoming, me);
   const oldIds = new Set(((DOC && DOC.issues && DOC.issues.list) || []).map(x => x.id));
   const oldActs = new Set();
   ((DOC && DOC.carriers && DOC.carriers.list) || []).forEach(c => (c.actions || []).forEach(v => oldActs.add(c.id + "." + v.id)));
@@ -3976,14 +4028,20 @@ function attentionPayload(me) {
   const monthly = {};
   if (rvT) {
     const mm = (DOC && DOC.reviews && DOC.reviews.map) || {};
+    /* 线上目前各只有一位导师/主管；没绑定团队关系时回落到唯一的人，避免待办丢失 */
+    const firstMentor = (USERS.users || []).find(u => u.role === "mentor" && u.active !== false);
+    const firstLead = (USERS.users || []).find(u => u.role === "lead" && u.active !== false);
     newbies.forEach(u => {
       const c = mm["m" + rvT.m + "." + u.id] || {};
-      const st = Number(c.status) || 0;
-      if (st >= 3) return;
-      const since = Math.max(rvT.since, toMs(c.submittedAt) || 0);
-      monthly[u.id] = { m: rvT.m, label: rvT.label, status: st,
-        mentorId: u.mentorId || "", leadId: u.leadId || "", since,
-        wait: Math.max(0, Math.floor((now - since) / 86400e3)), late: reviewLate(now) };
+      const p = reviewParts(c);
+      if (p.done) return;
+      const wait = Math.max(0, Math.floor((now - rvT.since) / 86400e3));
+      monthly[u.id] = Object.assign({
+        m: rvT.m, label: rvT.label, required: rvT.m !== 0,
+        mentorId: u.mentorId || (firstMentor && firstMentor.id) || "",
+        leadId: u.leadId || (firstLead && firstLead.id) || "",
+        since: rvT.since, wait, late: reviewLate(now),
+      }, p);
     });
   }
   const data = attentionEngine.build({ now, day, people, tasks, customers, issues,
@@ -4009,6 +4067,15 @@ function attentionPayload(me) {
       scope.has(x.who) || scope.has(x.ownerId) || x.who === me.id ||
       unassigned.has(x.who) || unassigned.has(x.ownerId) || (!x.who && !x.ownerId));
     Object.assign(data, attentionEngine.summarize(data.items, day, now));
+  }
+  /* 月度复盘按「责任人」隔离：导师只看到自己的导师复盘待办，主管只看到自己的主管复盘待办，
+     不再让主管看到导师的待办、也不让导师看到主管的待办。 */
+  if (me && me.role !== "admin") {
+    const items = data.items.filter(x => !/^monthly_review/.test(x.type) || x.who === me.id);
+    if (items.length !== data.items.length) {
+      data.items = items;
+      Object.assign(data, attentionEngine.summarize(items, day, now));
+    }
   }
   /* 导师/主管只看「需要他们动作」的事：验收、延期审批、求助、48 小时升级、计划提醒。
      新人自己该做的超期/停滞/打卡/错题，不进导师队列，避免把新人的活全推给导师。
