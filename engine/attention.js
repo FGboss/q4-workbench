@@ -56,6 +56,7 @@ const issueHolder = x => {
  * @param {object} ctx.planConfirm      {newbieId:true/false}
  * @param {object} ctx.retests          {newbieId:待复练题数}
  * @param {object} ctx.learning         {newbieId:{idleDays,joinsDays,drill14,quizAcc}}
+ * @param {object} ctx.monthly          {newbieId:{m,label,status,mentorId,leadId,since,wait,late}}
  */
 function build(ctx) {
   const now = ctx.now || Date.now();
@@ -73,7 +74,7 @@ function build(ctx) {
        同类型多条待办会互相覆盖（验收 4 条只剩 1 条就是这么来的）。 */
     const r = it.ref || {};
     const biz = (r.actionId ? (r.carrierId ? r.carrierId + "." + r.actionId : r.actionId) : "")
-      || r.issueId || r.nodeId || r.triggerId || r.key
+      || r.issueId || r.nodeId || r.triggerId || r.reviewId || r.key
       || (r.carrierId ? r.carrierId + (it.who ? "." + it.who : "") : (it.who || "all"));
     const id = it.type + ":" + (it.refKey || biz);
     if (seen[id]) return;                       // 同一件事只出现一次
@@ -289,6 +290,42 @@ function build(ctx) {
       ref: { kind: "trigger", triggerId: tg.id || "", who: tg.who }, action: "drill",
       since: ms(tg.at), wait: late || 0,
     });
+  });
+
+  /* ---------- 5.2 月度复盘：新人自评 → 导师复评 → 主管终评 ----------
+     只针对「上一个自然月」；已完成的月份不再生成。 */
+  const monthly = ctx.monthly || {};
+  Object.keys(monthly).forEach(id => {
+    const r = monthly[id];
+    if (!r) return;
+    const st = Number(r.status) || 0;
+    if (st >= 3) return;
+    const label = r.label || "";
+    const base = { action: "review", since: ms(r.since) || now, wait: Number(r.wait) || 0 };
+    const refOf = suffix => ({ kind: "review", month: r.m, reviewId: "m" + r.m + "." + id + "." + suffix });
+    if (st === 0) {
+      add(Object.assign({
+        type: "monthly_review", role: "newbie", level: r.late ? "red" : "yellow", who: id, ownerId: id,
+        title: `${label}复盘待你自评`, detail: "约 1 小时：本月进展 + 下月 1–2 个改进点", ref: refOf("self"),
+      }, base));
+      add(Object.assign({
+        type: "monthly_review_chase", role: "staff", level: r.late ? "red" : "yellow",
+        who: r.mentorId || r.leadId || "", ownerId: id,
+        title: `催办：${nameOf(id)} ${label}复盘自评`, detail: "新人还没提交自评，提醒本周内完成", ref: refOf("chase"),
+      }, base));
+    } else if (st === 1) {
+      add(Object.assign({
+        type: "monthly_review_mentor", role: "staff", level: r.late ? "red" : "yellow",
+        who: r.mentorId || r.leadId || "", ownerId: id,
+        title: `待复评：${nameOf(id)} ${label}复盘`, detail: "新人已提交自评，补充复评与下月改进点", ref: refOf("mentor"),
+      }, base));
+    } else if (st === 2) {
+      add(Object.assign({
+        type: "monthly_review_lead", role: "staff", level: r.late ? "red" : "yellow",
+        who: r.leadId || r.mentorId || "", ownerId: id,
+        title: `待终评：${nameOf(id)} ${label}复盘`, detail: "导师已复评，主管给结论即闭环", ref: refOf("lead"),
+      }, base));
+    }
   });
 
   /* ---------- 5.5 节点卡住：学了 / 考了却一直没通关 ---------- */
